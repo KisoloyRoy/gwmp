@@ -22,6 +22,7 @@ public class People {
 
 	private static final String COLUMNS = "id, name, email, manager_id, active";
 
+	private final String dummyHash;
 	private final JdbcClient jdbc;
 	private final ActivityLog log;
 	private final PasswordEncoder encoder;
@@ -32,6 +33,7 @@ public class People {
 		this.log = log;
 		this.encoder = encoder;
 		this.guards = guards;
+		this.dummyHash = encoder.encode("dummy-password-for-timing");
 	}
 
 	@Transactional
@@ -96,9 +98,29 @@ public class People {
 		log.record(actor, "person", id, "deactivate", before, view(actor.orgId(), id));
 	}
 
-	/** For sign-in: looks up by email (trimmed, lower-cased); the hash must never leave the sign-in code. */
+	/**
+	 * Verifies an email and password. Does the same hashing work whether or not the person exists
+	 * or is active, so timing does not reveal which emails are registered.
+	 */
 	@Transactional(readOnly = true)
-	public Optional<Credentials> findCredentials(String email) {
+	public Optional<Actor> authenticate(String email, String rawPassword) {
+		var raw = rawPassword == null ? "" : rawPassword;
+		var found = findCredentials(email);
+		if (found.isEmpty()) {
+			encoder.matches(raw, dummyHash);
+			return Optional.empty();
+		}
+		var c = found.get();
+		var matches = encoder.matches(raw, c.passwordHash());
+		if (!c.active() || !matches) {
+			return Optional.empty();
+		}
+		return Optional.of(new Actor(c.orgId(), c.personId()));
+	}
+
+	/** Looks up by email (trimmed, lower-cased); the hash must never leave the sign-in code. */
+	@Transactional(readOnly = true)
+	Optional<Credentials> findCredentials(String email) {
 		return jdbc.sql("select id, org_id, password_hash, active from people where email = ?")
 				.param(normalise(email))
 				.query((rs, n) -> new Credentials(rs.getObject("id", UUID.class), rs.getObject("org_id", UUID.class),

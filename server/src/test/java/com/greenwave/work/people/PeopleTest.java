@@ -107,6 +107,55 @@ class PeopleTest extends IntegrationTest {
 		assertThat(people.get(a, id).active()).isTrue();
 	}
 
+	@Test void authenticateReturnsTheActorForTheRightPassword() {
+		var a = fx.org("A");
+		assertThat(people.authenticate(" ANN@A.test ", PW)).contains(a);
+	}
+
+	@Test void authenticateRefusesWrongPasswordAndUnknownEmail() {
+		fx.org("A");
+		assertThat(people.authenticate("ann@a.test", "wrong-password-123")).isEmpty();
+		assertThat(people.authenticate("nobody@a.test", PW)).isEmpty();
+		assertThat(people.authenticate("ann@a.test", null)).isEmpty();
+	}
+
+	@Test void authenticateRefusesADeactivatedPerson() {
+		var a = fx.org("A");
+		people.create(a, new NewPerson("Cy", "cy@a.test", PW, null));
+		var cy = people.findCredentials("cy@a.test").orElseThrow().personId();
+		people.deactivate(a, cy);
+		assertThat(people.authenticate("cy@a.test", PW)).isEmpty();
+	}
+
+	@Test void organisationAndFirstAdminAreLoggedWithNoActor() {
+		var a = fx.org("A");
+		var n = jdbc.sql("select count(*) from activity where actor_id is null and org_id = ? and entity in ('organisation','person')")
+				.param(a.orgId()).query(Long.class).single();
+		assertThat(n).isEqualTo(2);
+	}
+
+	@Test void secondDeactivateIsANoOp() {
+		var a = fx.org("A");
+		var id = people.create(a, new NewPerson("Cy", "cy@a.test", PW, null));
+		people.deactivate(a, id);
+		people.deactivate(a, id);
+		org.mockito.Mockito.verify(guard, org.mockito.Mockito.times(1)).check(a.orgId(), id);
+		var n = jdbc.sql("select count(*) from activity where entity_id = ? and action = 'deactivate'")
+				.param(id).query(Long.class).single();
+		assertThat(n).isEqualTo(1);
+	}
+
+	@Test void aRefusingGuardLeavesNoActivityRow() {
+		var a = fx.org("A");
+		var id = people.create(a, new NewPerson("Cy", "cy@a.test", PW, null));
+		org.mockito.Mockito.doThrow(new AppException(Code.CONFLICT, "last admin"))
+				.when(guard).check(a.orgId(), id);
+		assertThatThrownBy(() -> people.deactivate(a, id)).isInstanceOf(AppException.class);
+		var n = jdbc.sql("select count(*) from activity where entity_id = ? and action = 'deactivate'")
+				.param(id).query(Long.class).single();
+		assertThat(n).isZero();
+	}
+
 	@Test void unknownIdIsNotFound() {
 		var a = fx.org("A");
 		assertThatThrownBy(() -> people.get(a, UUID.randomUUID())).extracting("code").isEqualTo(Code.NOT_FOUND);

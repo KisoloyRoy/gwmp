@@ -26,6 +26,7 @@ public class ActivityLog {
 		this.json = json;
 	}
 
+	@Transactional(propagation = Propagation.MANDATORY)
 	public void record(Actor actor, String entity, UUID entityId, String action, Object before, Object after) {
 		record(actor.orgId(), actor.personId(), entity, entityId, action, before, after);
 	}
