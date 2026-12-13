@@ -138,7 +138,9 @@ public class Grants {
 				.param(actor.personId())
 				.query(UUID.class).optional();
 		if (inserted.isEmpty()) {
-			return identical(orgId, g).orElseThrow();
+			// a concurrent revoke may have removed the conflicting row again
+			return identical(orgId, g)
+					.orElseThrow(() -> new AppException(Code.CONFLICT, "The grant changed; try again"));
 		}
 		var id = inserted.get();
 		log.record(actor, "grant", id, "create", null,

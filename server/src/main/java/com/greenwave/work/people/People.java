@@ -111,8 +111,12 @@ public class People {
 			return;
 		}
 		guards.orderedStream().forEach(g -> g.check(actor.orgId(), id));
-		jdbc.sql("update people set active = false where id = ? and org_id = ?")
+		// conditional: a concurrent deactivation that committed first leaves nothing to do here
+		var changed = jdbc.sql("update people set active = false where id = ? and org_id = ? and active")
 				.param(id).param(actor.orgId()).update();
+		if (changed == 0) {
+			return;
+		}
 		log.record(actor, "person", id, "deactivate", before, view(actor.orgId(), id));
 	}
 
