@@ -39,12 +39,12 @@ class SecurityConfig {
 
 	/** Spring Boot does not apply server.servlet.session.cookie.* to Spring Session; this does. */
 	@Bean
-	DefaultCookieSerializerCustomizer sessionCookie() {
+	DefaultCookieSerializerCustomizer sessionCookie(CookieSettings cookies) {
 		return serializer -> {
 			serializer.setCookieName("SESSION");
 			serializer.setCookiePath("/");
 			serializer.setUseHttpOnlyCookie(true);
-			serializer.setUseSecureCookie(true);
+			serializer.setUseSecureCookie(cookies.secure());
 			serializer.setSameSite("Lax");
 		};
 	}
