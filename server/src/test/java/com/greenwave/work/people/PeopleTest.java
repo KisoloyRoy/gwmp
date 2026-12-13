@@ -1,0 +1,114 @@
+package com.greenwave.work.people;
+
+import static com.greenwave.work.Fixtures.PW;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import com.greenwave.work.Fixtures;
+import com.greenwave.work.IntegrationTest;
+import com.greenwave.work.shared.AppException;
+import com.greenwave.work.shared.Code;
+
+@Import(Fixtures.class)
+class PeopleTest extends IntegrationTest {
+
+	@Autowired Fixtures fx;
+	@Autowired People people;
+	@Autowired JdbcClient jdbc;
+
+	@MockitoBean DeactivationGuard guard;
+
+	@Test void emailIsOneIdentity() {
+		var a = fx.org("A");
+		assertThatThrownBy(() -> people.create(a, new NewPerson("X", " ANN@A.test ", PW, null)))
+				.extracting("code").isEqualTo(Code.CONFLICT);
+	}
+
+	@Test void emailIsOneIdentityAcrossOrganisations() {
+		fx.org("A");
+		var b = fx.org("B");
+		assertThatThrownBy(() -> people.create(b, new NewPerson("X", "ann@a.test", PW, null)))
+				.extracting("code").isEqualTo(Code.CONFLICT);
+	}
+
+	@Test void emailIsStoredTrimmedAndLowerCased() {
+		var a = fx.org("A");
+		var id = people.create(a, new NewPerson("Cy", "  CY@A.Test ", PW, null));
+		assertThat(people.get(a, id).email()).isEqualTo("cy@a.test");
+	}
+
+	@Test void anotherOrganisationCannotReadAPerson() {
+		var a = fx.org("A"); var b = fx.org("B");
+		assertThatThrownBy(() -> people.get(b, a.personId())).extracting("code").isEqualTo(Code.NOT_FOUND);
+	}
+
+	@Test void anotherOrganisationCannotDeactivateAPerson() {
+		var a = fx.org("A"); var b = fx.org("B");
+		assertThatThrownBy(() -> people.deactivate(b, a.personId())).extracting("code").isEqualTo(Code.NOT_FOUND);
+		assertThat(people.get(a, a.personId()).active()).isTrue();
+	}
+
+	@Test void creationIsLoggedWithoutTheHash() {
+		var a = fx.org("A");
+		var id = people.create(a, new NewPerson("Cy", "cy@a.test", PW, null));
+		var after = jdbc.sql("select after::text from activity where entity_id = ?").param(id)
+				.query(String.class).single();
+		assertThat(after).doesNotContain("argon2").contains("cy@a.test");
+	}
+
+	@Test void shortPasswordIsInvalid() {
+		var a = fx.org("A");
+		assertThatThrownBy(() -> people.create(a, new NewPerson("Cy", "cy@a.test", "short-pw-11", null)))
+				.extracting("code").isEqualTo(Code.INVALID);
+	}
+
+	@Test void managerMustBeInTheSameOrganisation() {
+		var a = fx.org("A"); var b = fx.org("B");
+		assertThatThrownBy(() -> people.create(a, new NewPerson("Cy", "cy@a.test", PW, b.personId())))
+				.extracting("code").isEqualTo(Code.INVALID);
+	}
+
+	@Test void passwordIsHashedAndCredentialsAreFound() {
+		var a = fx.org("A");
+		var c = people.findCredentials(" ANN@a.test ").orElseThrow();
+		assertThat(c.personId()).isEqualTo(a.personId());
+		assertThat(c.orgId()).isEqualTo(a.orgId());
+		assertThat(c.passwordHash()).startsWith("$argon2");
+		assertThat(c.active()).isTrue();
+		assertThat(people.findCredentials("nobody@a.test")).isEmpty();
+	}
+
+	@Test void deactivationIsLoggedAndGuardsRun() {
+		var a = fx.org("A");
+		var id = people.create(a, new NewPerson("Cy", "cy@a.test", PW, null));
+		people.deactivate(a, id);
+		assertThat(people.get(a, id).active()).isFalse();
+		assertThat(people.isActive(a.orgId(), id)).isFalse();
+		org.mockito.Mockito.verify(guard).check(a.orgId(), id);
+		var n = jdbc.sql("select count(*) from activity where entity_id = ? and action = 'deactivate'")
+				.param(id).query(Long.class).single();
+		assertThat(n).isEqualTo(1);
+	}
+
+	@Test void aRefusingGuardBlocksDeactivation() {
+		var a = fx.org("A");
+		var id = people.create(a, new NewPerson("Cy", "cy@a.test", PW, null));
+		org.mockito.Mockito.doThrow(new AppException(Code.CONFLICT, "last admin"))
+				.when(guard).check(a.orgId(), id);
+		assertThatThrownBy(() -> people.deactivate(a, id)).extracting("code").isEqualTo(Code.CONFLICT);
+		assertThat(people.get(a, id).active()).isTrue();
+	}
+
+	@Test void unknownIdIsNotFound() {
+		var a = fx.org("A");
+		assertThatThrownBy(() -> people.get(a, UUID.randomUUID())).extracting("code").isEqualTo(Code.NOT_FOUND);
+	}
+}
