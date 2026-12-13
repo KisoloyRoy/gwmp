@@ -1,10 +1,15 @@
 package com.greenwave.work.people;
 
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
@@ -138,20 +143,43 @@ public class People {
 	}
 
 	/**
-	 * Task 7a skeleton. Names of the given people that exist in the organisation (active or not);
-	 * ids that are absent or in another organisation are omitted. Null or empty input -> empty map.
-	 * One query: {@code id = any(cast(string_to_array(?, ',') as uuid[])) and org_id = ?}.
+	 * Names of the given people that exist in the organisation (active or not); ids that are absent
+	 * or in another organisation are omitted. Null or empty input -> empty map.
 	 */
+	@Transactional(readOnly = true)
 	public Map<UUID, String> names(UUID orgId, Collection<UUID> ids) {
-		throw new UnsupportedOperationException("task 7a");
+		if (ids == null || ids.isEmpty()) {
+			return Map.of();
+		}
+		return jdbc.sql("""
+				select id, name from people
+				where org_id = ? and id = any(cast(string_to_array(?, ',') as uuid[]))
+				""")
+				.param(orgId).param(csv(ids))
+				.query((rs, n) -> Map.entry(rs.getObject("id", UUID.class), rs.getString("name"))).list()
+				.stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue,
+						(a, b) -> a, HashMap::new));
 	}
 
 	/**
-	 * Task 7a skeleton. The subset of ids that exist in the organisation and are active. Null or
-	 * empty input -> empty set. Used by access.LastAdmins to count organisation admins.
+	 * The subset of ids that exist in the organisation and are active. Null or empty input -> empty
+	 * set. Used by access.LastAdmins to count organisation admins.
 	 */
+	@Transactional(readOnly = true)
 	public Set<UUID> activeAmong(UUID orgId, Collection<UUID> ids) {
-		throw new UnsupportedOperationException("task 7a");
+		if (ids == null || ids.isEmpty()) {
+			return Set.of();
+		}
+		return new HashSet<>(jdbc.sql("""
+				select id from people
+				where org_id = ? and active and id = any(cast(string_to_array(?, ',') as uuid[]))
+				""")
+				.param(orgId).param(csv(ids)).query(UUID.class).list());
+	}
+
+	private static String csv(Collection<UUID> ids) {
+		return ids.stream().filter(Objects::nonNull).map(UUID::toString)
+				.collect(Collectors.joining(","));
 	}
 
 	private PersonView view(UUID orgId, UUID id) {
@@ -171,6 +199,6 @@ public class People {
 	}
 
 	private static String normalise(String email) {
-		return email == null ? "" : email.trim().toLowerCase(java.util.Locale.ROOT);
+		return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
 	}
 }

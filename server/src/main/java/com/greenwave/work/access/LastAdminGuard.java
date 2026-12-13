@@ -12,10 +12,7 @@ import com.greenwave.work.people.DeactivationGuard;
  * ({@code CONFLICT}). People and Groups call it inside their own transaction, after resolving the
  * target and before changing the row (they know nothing about access: dependency inversion).
  *
- * <p>Task 7a skeleton: both methods are DOCUMENTED NO-OP STUBS (they allow everything), not
- * {@code UnsupportedOperationException}, because existing tests (AccessTest) remove members and
- * deactivate people through the real beans. Implementation: delegate,
- * {@code check -> lastAdmins.beforeDeactivate}, {@code beforeRemove -> lastAdmins.beforeRemoveMember}.
+ * <p>The rule itself lives in {@link LastAdmins}; this class only delegates.
  */
 @Component
 public class LastAdminGuard implements DeactivationGuard, MembershipGuard {
@@ -29,12 +26,12 @@ public class LastAdminGuard implements DeactivationGuard, MembershipGuard {
 	/** CONFLICT "The last admin cannot be deactivated" when personId is the last organisation admin. */
 	@Override
 	public void check(UUID orgId, UUID personId) {
-		// task 7a: lastAdmins.beforeDeactivate(orgId, personId);
+		lastAdmins.beforeDeactivate(orgId, personId);
 	}
 
 	/** CONFLICT "The last admin cannot be removed" when this membership is the last admin's only source. */
 	@Override
 	public void beforeRemove(UUID orgId, UUID groupId, UUID personId) {
-		// task 7a: lastAdmins.beforeRemoveMember(orgId, groupId, personId);
+		lastAdmins.beforeRemoveMember(orgId, groupId, personId);
 	}
 }

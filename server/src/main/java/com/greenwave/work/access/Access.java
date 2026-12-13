@@ -1,6 +1,7 @@
 package com.greenwave.work.access;
 
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -73,16 +74,39 @@ public class Access {
 	}
 
 	/**
-	 * Task 7a skeleton. The permissions the actor holds at the item through grants only (direct or
-	 * via a group, at the item or any ancestor, or organisation-wide); itemId null = organisation-wide
-	 * grants only. Unlike {@link #can} the owner rule is NOT applied: this is what Grants and Roles
-	 * use to decide whether the actor may give or take away a role ("nobody grants more than they
-	 * hold"), and a grant flows down to descendants while ownership does not. Empty for an unknown or
-	 * other-organisation item. One query: same WHERE clause as {@link #can} with
-	 * {@code select distinct unnest(r.permissions)} instead of {@code exists}.
+	 * The permissions the actor holds at the item through grants only (direct or via a group, at the
+	 * item or any ancestor, or organisation-wide); itemId null = organisation-wide grants only. Unlike
+	 * {@link #can} the owner rule is NOT applied: this is what Grants and Roles use to decide whether
+	 * the actor may give or take away a role ("nobody grants more than they hold"), and a grant flows
+	 * down to descendants while ownership does not. Empty for an unknown or other-organisation item.
 	 */
-	java.util.EnumSet<Permission> grantedAt(Actor actor, UUID itemId) {
-		throw new UnsupportedOperationException("task 7a");
+	EnumSet<Permission> grantedAt(Actor actor, UUID itemId) {
+		var granted = EnumSet.noneOf(Permission.class);
+		if (actor == null || actor.orgId() == null || actor.personId() == null) {
+			return granted;
+		}
+		List<UUID> scope = List.of();
+		if (itemId != null) {
+			scope = items.ancestorsAndSelf(actor.orgId(), itemId);
+			if (scope.isEmpty()) {
+				return granted;
+			}
+		}
+		var groupIds = groups.of(actor, actor.personId());
+		var names = jdbc.sql("""
+				select distinct unnest(r.permissions)
+				  from grants g join roles r on r.id = g.role_id and r.org_id = g.org_id
+				 where g.org_id = :org
+				   and (g.person_id = :person
+				        or g.group_id = any(cast(string_to_array(:groups, ',') as uuid[])))
+				   and (g.item_id is null
+				        or g.item_id = any(cast(string_to_array(:scope, ',') as uuid[])))
+				""")
+				.param("org", actor.orgId()).param("person", actor.personId())
+				.param("groups", csv(groupIds)).param("scope", csv(scope))
+				.query(String.class).list();
+		names.forEach(name -> granted.add(Permission.valueOf(name)));
+		return granted;
 	}
 
 	/** NOT_FOUND if the item is not in the actor's organisation, then FORBIDDEN if not allowed. */
