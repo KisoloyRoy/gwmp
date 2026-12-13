@@ -36,17 +36,18 @@ export function AccessPage({ itemId }: Props) {
   useEffect(() => {
     let cancelled = false;
     setMessage(null);
-    Promise.all([listGrants(itemId), listPeople(), listGroups(), listRoles()])
-      .then(([g, p, gr, r]) => {
-        if (cancelled) return;
-        setGrants(g);
-        setPeople(p.filter((person) => person.active));
-        setGroups(gr);
-        setRoles(r);
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setMessage(errorText(error));
-      });
+    // Each list loads on its own so a refusal of one (for example people for a
+    // user who may not list them) does not hide the others.
+    const fail = (error: unknown) => {
+      if (!cancelled) setMessage(errorText(error));
+    };
+    listGrants(itemId).then((g) => !cancelled && setGrants(g), fail);
+    listPeople().then(
+      (p) => !cancelled && setPeople(p.filter((person) => person.active)),
+      fail,
+    );
+    listGroups().then((gr) => !cancelled && setGroups(gr), fail);
+    listRoles().then((r) => !cancelled && setRoles(r), fail);
     return () => {
       cancelled = true;
     };

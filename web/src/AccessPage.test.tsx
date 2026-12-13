@@ -13,6 +13,16 @@ test('shows who has access and surfaces a refusal', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('last admin');
 });
 
+test('still lists grants when the picker lists are refused', async () => {
+  mockApi({
+    'GET /api/grants': [{ id: '1', who: 'Automation squad', role: 'Contributor', givenBy: 'Priya' }],
+    'GET /api/people': { status: 403, detail: 'You may not list people' },
+  });
+  render(<AccessPage itemId={null} />);
+  expect(await screen.findByText('Automation squad')).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent('You may not list people');
+});
+
 test('gives a role to a chosen group and sends the right body', async () => {
   const { calls } = mockApi({
     'GET /api/grants': [],
