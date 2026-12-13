@@ -60,7 +60,7 @@ package com.greenwave.work.activity;
 ```java
 package com.greenwave.work.people;
 public record NewPerson(String name, String email, String password, UUID managerId) {}
-public record PersonView(UUID id, UUID orgId, String name, String email, UUID managerId, boolean active) {}
+public record PersonView(UUID id, String name, String email, UUID managerId, boolean active) {}
 public interface DeactivationGuard { void check(UUID orgId, UUID personId); }   // throws AppException to refuse
 
 @Service public class Organisations {
@@ -68,6 +68,7 @@ public interface DeactivationGuard { void check(UUID orgId, UUID personId); }   
 }
 @Service public class People {
   @Transactional public UUID create(Actor actor, NewPerson p);
+  @Transactional public UUID createUnderManager(Actor actor, NewPerson p); // same validation, NOT_FOUND if managerId missing/foreign (REST route)
   @Transactional public UUID addFirst(UUID orgId, NewPerson p);      // setup only; system-overload activity
   public PersonView get(Actor actor, UUID personId);                 // NOT_FOUND if absent or other org; returns inactive people too
   @Transactional public void deactivate(Actor actor, UUID personId);
@@ -340,14 +341,14 @@ Performance: at most four small indexed queries per check (ancestors, owner, mem
 3. Role in org -> else NOT_FOUND.
 4. Person: `people.get(actor, personId)` (NOT_FOUND); inactive -> INVALID ("This person is not active"). Group: `groups.get(actor, groupId)` (NOT_FOUND).
 5. `!access.can(actor, ACCESS_MANAGE, itemId)` -> FORBIDDEN.
-6. For each permission in the role: `!access.can(actor, perm, itemId)` -> FORBIDDEN ("You cannot give permissions you do not hold"). Checked at the grant's own item, so holding a role on a project does not allow granting at its unit.
+6. Every permission in the role must be in `access.grantedAt(actor, itemId)` -> FORBIDDEN ("You cannot give permissions you do not hold"). Uses grants only, never the owner rule, because grants flow down to descendants while ownership covers one item only. Checked at the grant's own item, so holding a role on a project does not allow granting at its unit.
 7. Identical grant (same role, subject, item) exists -> return its id; no new row, no activity (idempotent).
 8. Insert with `given_by = actor.personId()`; activity `grant/create`.
 
 ### 3.4 `Grants.revoke(actor, grantId)`
 1. Grant in org -> else NOT_FOUND (also for an already removed grant).
 2. `!can(actor, ACCESS_MANAGE, grant.itemId)` -> FORBIDDEN.
-3. For each permission in the grant's role: `!can(actor, perm, grant.itemId)` -> FORBIDDEN (plan rule: "granting and revoking need ... every permission in the role there").
+3. Every permission in the grant's role must be in `access.grantedAt(actor, grant.itemId)` -> FORBIDDEN (plan rule: "granting and revoking need ... every permission in the role there", grants only).
 4. `lastAdminGuard.beforeRevoke(org, grantId)` -> CONFLICT ("The last admin cannot be removed").
 5. Delete; activity `grant/revoke` with `before` = the grant.
 
@@ -358,13 +359,13 @@ Performance: at most four small indexed queries per check (ancestors, owner, mem
 1. `permissions == null || permissions.isEmpty()` -> INVALID.
 2. `!can(actor, ORG_MANAGE, null)` -> FORBIDDEN (only organisation-wide `ORG_MANAGE` edits roles).
 3. Role in org -> else NOT_FOUND.
-4. Every permission being added (new minus old) must satisfy `can(actor, perm, null)` -> else FORBIDDEN (nobody grants more than they hold).
+4. Every permission being added (new minus old) must be in `access.grantedAt(actor, null)` -> else FORBIDDEN (nobody grants more than they hold).
 5. If `ORG_MANAGE` is being removed: `lastAdminGuard.beforeRoleChange(org, roleId)` -> CONFLICT.
 6. Update; activity `role/update` with before/after sets (sorted names).
 `Roles.list(actor)`: any signed-in actor, own org, ordered by name.
 
-### 3.7 Who is an organisation admin; `LastAdminGuard`
-Admin = an active person P in the org such that some grant g has `g.item_id is null`, role containing `ORG_MANAGE`, and (`g.person_id = P` or P is a member of `g.group_id`). Item-scoped `ORG_MANAGE` grants do not count (and `can(.., ORG_MANAGE, null)` ignores them too).
+### 3.7 Who is an organisation admin; `LastAdmins` & `LastAdminGuard`
+Admin = an active person P in the org such that some grant g has `g.item_id is null`, role containing `ORG_MANAGE`, and (`g.person_id = P` or P is a member of `g.group_id`). Item-scoped `ORG_MANAGE` grants do not count (and `can(.., ORG_MANAGE, null)` ignores them too). (`LastAdmins` holds the package-private lock/check methods injected by `Grants` and `Roles`, and `LastAdminGuard` delegates to it so tests can mock the guard interfaces.)
 
 ```java
 Set<UUID> admins(UUID org, Exclude ex) {
@@ -398,7 +399,8 @@ Every guard entry point first runs `select pg_advisory_xact_lock(hashtextextende
           .requestMatchers(HttpMethod.DELETE, "/api/session").permitAll()
           .requestMatchers(HttpMethod.GET, "/api/csrf").permitAll()
           .requestMatchers("/api/**").authenticated()
-          .anyRequest().permitAll())                       // static SPA (Task 9)
+          .requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico").permitAll()
+          .anyRequest().denyAll())                         // no SPA fallback in Plan 1
       .exceptionHandling(e -> e
           .authenticationEntryPoint(problem(401, "Sign in required"))
           .accessDeniedHandler(problem(403, "Missing or invalid security token")))
@@ -528,7 +530,7 @@ Merge order: 5, then 4, then 3, then 8 (any time; it touches no server file). Af
 Items 8.1-8.3 touch Global Constraints and are NOT decided here; the design above assumes the stated default until you rule.
 
 1. **GC "every query filters by org_id" vs sign-in.** `People.authenticate` must find a person by globally unique email without an org filter (sign-in has no org input). The email ruling implies this but does not say it. Default assumed: this single query is an accepted exception. Please confirm.
-2. **GC "one `docker compose up` on a customer's own server" vs `Secure` cookie (plan Task 3).** Browsers drop `Secure` cookies over plain HTTP except on `localhost`, so a customer reaching the server by IP over HTTP cannot stay signed in. Options: ship a TLS proxy in compose (Task 9), or make `secure` configurable (`COOKIE_SECURE`, default true). Not decided; Task 3 hard-codes `secure: true` as the plan says.
+2. **GC "one `docker compose up` on a customer's own server" vs `Secure` cookie (plan Task 3).** *Decided:* implemented `COOKIE_SECURE` (default `true`) via `CookieSettings` (`app.cookie.secure`), documented in `README.md`. Browsers drop `Secure` cookies over plain HTTP except on `localhost`, so `COOKIE_SECURE=false` is available only for trusted networks without TLS; a TLS reverse proxy in front of port 8080 is recommended for real deployments.
 3. **GC "every change is written to the activity log".** Sign-in, sign-out and failed attempts are treated as not being "changes" and are not logged. Confirm, or Task 3 must log them (needs an `activity` row with an org; unknown emails have none).
 4. Directory reads (`GET /api/people`, `/api/groups`, `/api/roles`) are open to any signed-in person of the org so Project Managers can pick grantees. This exposes colleague names and emails to everyone in the org. Alternative: `ORG_MANAGE` only (then the Access page's pickers fail for Project Managers).
 5. A team's lead is not automatically a member (so does not inherit team grants unless added). Flip if leads should always be members.

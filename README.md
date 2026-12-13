@@ -42,7 +42,7 @@ PostgreSQL applies `DB_PASSWORD` only when the data volume is first created. If 
 
 ### First-admin variables
 
-They are read at every start, but create anything only while the database has no organisation. Once one exists, restarts change nothing and a second organisation is never created. If the four are set but some are missing, the app still starts and logs a warning that names the missing variables. If the password is too short, the app stops at start-up with a message that does not show the password. Fix `.env` and run `docker compose up -d`.
+They are read at every start, but create anything only while the database has no organisation. Once one exists, restarts change nothing and a second organisation is never created. If some of the four are set and others are missing, the app still starts and logs a warning that names the missing variables. If the password is too short, the app stops at start-up with a message that does not show the password. Fix `.env` and run `docker compose up -d`.
 
 `ADMIN_PASSWORD` is visible to anyone who can run `docker inspect` on the server until you blank it. After the first start, blank it in `.env` and run `docker compose up -d app`.
 

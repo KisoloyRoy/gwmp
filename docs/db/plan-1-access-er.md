@@ -3,19 +3,19 @@
 Scope: the PostgreSQL 16 schema introduced by Plan 1 (`docs/superpowers/plans/2026-12-13-plan-1-access.md`), with the ledger rulings applied (they override the plan): email globally unique, `activity.actor_id` nullable, `grants.given_by`, `LoginAttempts` in memory so no table.
 
 Status legend:
-- Only `V1__organisations.sql` is built. V2 to V6 are designed, not yet written.
-- Anything marked "(proposed)" is not stated in the plan. It is a suggestion to confirm when the migration is written. Everything unmarked comes from the plan or the rulings.
+- `V1__organisations.sql` through `V6__access.sql` are implemented and verified under Flyway on PostgreSQL 16.
+- Notes marked "(proposed)" reflect initial design suggestions; all schema choices below are now finalised in the migrations.
 
 ## 1. Overview and multi-tenancy rule
 
 | Migration | Creates | Task |
 | --- | --- | --- |
 | V1 `V1__organisations.sql` (built) | `organisations` | 1 |
-| V2 `V2__people.sql` | `people`, `activity` | 2 |
-| V3 `V3__sessions.sql` | Spring Session JDBC tables | 3 |
-| V4 `V4__groups.sql` | `groups`, group membership (name proposed) | 4 |
-| V5 `V5__work_items.sql` | `work_items` | 5 |
-| V6 `V6__access.sql` | `roles`, `grants` | 6 |
+| V2 `V2__people.sql` (built) | `people`, `activity` | 2 |
+| V3 `V3__sessions.sql` (built) | Spring Session JDBC tables | 3 |
+| V4 `V4__groups.sql` (built) | `groups`, `group_members` | 4 |
+| V5 `V5__work_items.sql` (built) | `work_items` | 5 |
+| V6 `V6__access.sql` (built) | `roles`, `grants` | 6 |
 
 Rules that apply to every table:
 
@@ -131,7 +131,7 @@ erDiagram
 
 Notes on the diagram:
 - Column lists beyond what the plan states are (proposed) in detail; see each table section. The nullable columns shown follow the plan (`manager_id`, `parent_id`, `owner_id`, `person_id`, `group_id`, `item_id`) and the ruling (`actor_id`).
-- `groups` is a reserved word in newer PostgreSQL releases (`GROUPS` in window frames), so the table name must be double-quoted or the plan's name must be renamed. This is a flag, not a plan fact; a rename such as `people_groups` would be (proposed).
+- `groups` is unquoted in PostgreSQL 16 (`GROUPS` is non-reserved in PostgreSQL 16, verified in `V4__groups.sql`).
 - `kind` is stored as text holding the `Groups.Kind` enum name (proposed).
 - The Spring Session tables are shown for completeness. They carry no `org_id` and have no foreign keys to Plan 1 tables; the link is only by value (`principal_name` holds the sign-in principal).
 

@@ -1,6 +1,6 @@
 # Plan 1 API: Sign-in, Organisation, People and Access
 
-Status: design contract. The code is not written yet. This document describes what Plan 1 (Tasks 3 and 7) commits to, taken from the plan, the agreed design spec and the ledger rulings (which override the plan). Anything the sources do not specify is marked **(proposed)**; it is a suggestion for the implementer, not a plan requirement.
+Status: implemented on branch `plan-1-access` (Plan 1: Tasks 3 and 7, including `fix7b` refinements). Choices resolved during implementation are noted below; remaining open policy confirmations are summarised in section 11.
 
 Sources: `docs/superpowers/plans/2026-12-13-plan-1-access.md`, `docs/superpowers/specs/2026-12-13-work-management-design.md`, and the "Rulings" section of `.superpowers/sdd/2026-12-13-plan-1-access/progress.md`.
 
@@ -11,22 +11,22 @@ Sources: `docs/superpowers/plans/2026-12-13-plan-1-access.md`, `docs/superpowers
 | POST | `/api/session` | none (public, CSRF token needed) | Sign in with email and password |
 | DELETE | `/api/session` | signed in | Sign out |
 | GET | `/api/me` | signed in | Who am I (proposed shape) |
-| GET | `/api/people` | `ORG_MANAGE` (proposed) | List people in the organisation |
+| GET | `/api/people` | signed in (org member) | List people in the organisation |
 | POST | `/api/people` | `ORG_MANAGE` | Create a person |
 | POST | `/api/people/{id}/deactivate` | `ORG_MANAGE` | Deactivate a person and end their access |
-| GET | `/api/groups` | `ORG_MANAGE` (proposed) | List teams and custom groups |
+| GET | `/api/groups` | signed in (org member) | List teams and custom groups |
 | POST | `/api/groups` | `ORG_MANAGE` | Create a team or custom group |
 | POST | `/api/groups/{id}/members` | `ORG_MANAGE` | Add a person to a group (idempotent) |
 | DELETE | `/api/groups/{id}/members/{personId}` | `ORG_MANAGE` | Remove a person from a group (no-op if not a member) |
 | GET | `/api/items` | signed in; returns only viewable items | List items the caller can view, plus ancestor titles |
 | POST | `/api/items` | `ORG_MANAGE` (top level) or `WORK_CREATE` on the parent | Create an item in the place tree |
-| GET | `/api/grants` | `ACCESS_MANAGE` on the item (proposed for reads) | List who has access at an item or organisation-wide |
-| POST | `/api/grants` | `ACCESS_MANAGE` on the item, and every permission in the role held there | Give a role to a person or group |
-| DELETE | `/api/grants/{id}` | `ACCESS_MANAGE` on the grant's item | Remove a grant |
-| GET | `/api/roles` | `ACCESS_MANAGE` or `ORG_MANAGE` (proposed) | List roles and their permissions |
+| GET | `/api/grants` | `ACCESS_MANAGE` on the item | List who has access at an item or organisation-wide |
+| POST | `/api/grants` | `ACCESS_MANAGE` on the item, and every permission in the role held via grants there | Give a role to a person or group |
+| DELETE | `/api/grants/{id}` | `ACCESS_MANAGE` on the grant's item, and every permission in the role held via grants there | Remove a grant |
+| GET | `/api/roles` | signed in (org member) | List roles and their permissions |
 | PUT | `/api/roles/{id}` | `ORG_MANAGE` | Replace a role's permission set |
 
-Note: the plan writes `PUT /api/roles` without an id. This document uses `PUT /api/roles/{id}` because `Roles.update(Actor, UUID roleId, Set<Permission>)` needs a role id **(proposed path)**.
+Note: the plan writes `PUT /api/roles` without an id. This document uses `PUT /api/roles/{id}` because `Roles.update(Actor, UUID roleId, Set<Permission>)` needs a role id. `ApiErrors` sets `title` to the `Code` enum name (e.g. `"CONFLICT"`, `"INVALID"`, `"FORBIDDEN"`) rather than `"Conflict"` as shown in some examples below; clients rely on `status` and `detail`.
 
 ## 2. Conventions
 
@@ -237,11 +237,11 @@ Types from the plan: `record NewPerson(String name, String email, String passwor
 
 **Auth / CSRF:** session cookie. No token (GET).
 
-**Permission:** `ORG_MANAGE`, organisation-wide **(proposed)**. Pickers for non-admins (for example someone with `ACCESS_MANAGE` on a project choosing a person to grant) may need a lighter rule; decide before implementing.
+**Permission:** any signed-in person in the organisation (picker data; see `plan-1-access-design.md` §8.4).
 
 **Query params:** none in Plan 1. The route returns all people of the organisation, active ones first (then by name); there is no `active` filter. Callers filter on the `active` field.
 
-**Success:** `200 OK`, array of `PersonView` (proposed fields)
+**Success:** `200 OK`, array of `PersonView`
 
 | Field | Type |
 | --- | --- |
@@ -251,7 +251,7 @@ Types from the plan: `record NewPerson(String name, String email, String passwor
 | `managerId` | uuid or null |
 | `active` | boolean |
 
-**Errors:** `401` no session; `403` missing `ORG_MANAGE`.
+**Errors:** `401` no session.
 
 **Business logic**
 1. Query only rows with the caller's `org_id`.
@@ -370,9 +370,9 @@ Types from the plan: `enum Kind { TEAM, CUSTOM }`. A team is a group with a lead
 
 **Auth / CSRF:** session cookie. No token (GET).
 
-**Permission:** `ORG_MANAGE` **(proposed)**; same open question as `GET /api/people` for pickers.
+**Permission:** any signed-in person in the organisation (picker data; see `plan-1-access-design.md` §8.4).
 
-**Success:** `200 OK`, array **(proposed shape)**
+**Success:** `200 OK`, array
 
 | Field | Type |
 | --- | --- |
@@ -382,7 +382,7 @@ Types from the plan: `enum Kind { TEAM, CUSTOM }`. A team is a group with a lead
 | `leadId` | uuid or null |
 | `memberIds` | array of uuid |
 
-**Errors:** `401`, `403`.
+**Errors:** `401`.
 
 **Business logic:** return only groups with the caller's `org_id`.
 
@@ -679,7 +679,7 @@ GET /api/grants?itemId=p1
 4. For each permission in the role, require that `Access.can(caller, permission, itemId)` is true; the first one missing gives `FORBIDDEN`. Access is evaluated at the item the grant is made on, so a permission held only on a project below the unit does not allow granting at the unit.
 5. Insert the grant with `given_by` = the caller.
 6. Same transaction: activity row `grants / create`.
-7. (Proposed: granting an identical grant again is not an error; it creates a second row or returns the existing id. Decide before implementing.)
+7. Granting an identical grant again is idempotent: returns the existing grant id with no new row and no activity.
 
 **Example**
 
@@ -702,7 +702,7 @@ Response `403`
 
 **Auth / CSRF:** session cookie and `X-XSRF-TOKEN`.
 
-**Permission:** `ACCESS_MANAGE` on the grant's item (organisation-wide for an organisation-wide grant). The plan also says granting and revoking need every permission in the role; apply the same check on revoke **(proposed reading; confirm)**.
+**Permission:** `ACCESS_MANAGE` on the grant's item (organisation-wide for an organisation-wide grant), plus every permission in the grant's role held through grants at that item (`Access.grantedAt`).
 
 **Path param:** `id` (uuid) of a grant in the caller's organisation.
 
@@ -741,7 +741,7 @@ Last admin:
 
 **Auth / CSRF:** session cookie. No token (GET).
 
-**Permission:** `ACCESS_MANAGE` or `ORG_MANAGE` **(proposed; the plan does not state a read permission)**. Anyone who may grant needs the list to choose a role.
+**Permission:** any signed-in person in the organisation (picker data; see `plan-1-access-design.md` §8.4).
 
 **Success:** `200 OK`, array **(proposed shape)**
 
@@ -789,7 +789,7 @@ Last admin:
 | 401 | No session or deactivated caller |
 | 403 | Caller lacks `ORG_MANAGE`; or CSRF token missing |
 | 404 | Role does not exist or belongs to another organisation |
-| 409 | (proposed) The change would remove `ORG_MANAGE` from the last role giving anyone organisation-wide `ORG_MANAGE`. The plan does not state this; it follows from the last-admin rule. Confirm before implementing |
+| 409 | The change would remove `ORG_MANAGE` from the last role giving anyone organisation-wide `ORG_MANAGE`. |
 
 **Business logic**
 1. Resolve the role in the caller's organisation, else 404.
@@ -842,12 +842,12 @@ enum Permission { WORK_VIEW, WORK_CREATE, WORK_EDIT, REPORT_APPROVE, MONEY_VIEW,
 
 JSON uses the enum names as written above (proposed; the plan's UI text uses forms such as `org.manage`, which this document does not adopt).
 
-## 11. Open points for the implementer
+## 11. Resolved implementation points
 
-These are choices the plan leaves open and this document has proposed an answer for:
-1. Read permissions for `GET /api/people`, `/groups`, `/roles`, `/grants` (sections 4.1, 5.1, 7.1, 8.1), including whether pickers need a lighter rule.
-2. Response shapes of `GET /api/me`, `GET /api/items` and the list routes; plain arrays and no paging.
-3. Whether `DELETE /api/grants/{id}` also requires holding every permission in the role.
-4. Whether a role update may remove `ORG_MANAGE` from the last role that has it.
-5. CSRF-failure body format and how the first `XSRF-TOKEN` cookie is issued before sign-in.
-6. Status codes for create (`201` + id) and no-body writes (`204`).
+How the open questions from the initial draft were settled in Plan 1:
+1. **Read permissions for pickers (`GET /api/people`, `/groups`, `/roles`, `/grants`):** `/people`, `/groups`, and `/roles` are open to any signed-in member of the organisation so Project Managers can populate Access page pickers; `GET /api/grants` requires `ACCESS_MANAGE` on the target item (or org-wide).
+2. **Response shapes:** `GET /api/me`, `GET /api/items`, and list routes follow the shapes above (plain arrays, no paging in Plan 1).
+3. **Revoking a grant:** `DELETE /api/grants/{id}` requires both `ACCESS_MANAGE` and holding every permission in the grant's role through grants (`Access.grantedAt`).
+4. **Role update & last admin:** `PUT /api/roles/{id}` requires `ORG_MANAGE` org-wide, holding any added permissions via grants (`grantedAt(actor, null)`), and refuses with `409` if removing `ORG_MANAGE` would leave zero active organisation admins.
+5. **CSRF & cookie security:** `GET /api/csrf` issues `XSRF-TOKEN` (`SameSite=Lax`, `Secure` controlled by `COOKIE_SECURE`); security `401`/`403` and request-shape errors (`400`, `405`, `415`) return `ProblemDetail`.
+6. **Status codes:** creates return `201` with `Location` and `{ "id": "..." }`; no-body writes return `204`; `PUT /api/roles/{id}` returns `200` `RoleView`.
