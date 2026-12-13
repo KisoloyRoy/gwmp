@@ -108,10 +108,11 @@ public class Roles {
 		if (!access.can(actor, ORG_MANAGE, null)) {
 			throw new AppException(Code.FORBIDDEN, "You do not have permission to do this");
 		}
-		// FOR UPDATE: the stored set is read as committed now, and concurrent edits of this role queue up
+		// FOR NO KEY UPDATE: the stored set is read as committed now, and concurrent edits of this role
+		// queue up; grant inserts (FOR KEY SHARE through the foreign key) are not blocked
 		var current = jdbc.sql("""
 				select id, name, array_to_string(permissions, ',') as perms
-				  from roles where id = ? and org_id = ? for update
+				  from roles where id = ? and org_id = ? for no key update
 				""")
 				.param(roleId).param(orgId)
 				.query((rs, n) -> new RoleView(rs.getObject("id", UUID.class), rs.getString("name"),

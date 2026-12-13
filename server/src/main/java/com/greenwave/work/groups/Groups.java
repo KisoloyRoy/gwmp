@@ -94,8 +94,12 @@ public class Groups {
 			return;
 		}
 		guards.orderedStream().forEach(g -> g.beforeRemove(actor.orgId(), groupId, personId));
-		jdbc.sql("delete from group_members where org_id = ? and group_id = ? and person_id = ?")
+		var removed = jdbc.sql("delete from group_members where org_id = ? and group_id = ? and person_id = ?")
 				.param(actor.orgId()).param(groupId).param(personId).update();
+		if (removed != 1) {
+			// removed by a concurrent request first: same as the "not a member" path above
+			return;
+		}
 		log.record(actor, "group", groupId, "remove_member", new MemberRef(personId), null);
 	}
 
