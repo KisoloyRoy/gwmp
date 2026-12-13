@@ -53,9 +53,11 @@ public class SessionController {
 	private final CurrentActor current;
 	private final SecurityContextRepository contexts;
 	private final CsrfTokenRepository csrfTokens;
+	private final CookieSettings cookies;
 
 	SessionController(People people, LoginAttempts attempts, CurrentActor current,
-			SecurityContextRepository contexts, CsrfTokenRepository csrfTokens) {
+			SecurityContextRepository contexts, CsrfTokenRepository csrfTokens, CookieSettings cookies) {
+		this.cookies = cookies;
 		this.people = people;
 		this.attempts = attempts;
 		this.current = current;
@@ -72,7 +74,7 @@ public class SessionController {
 	public ResponseEntity<Void> csrf(HttpServletRequest request, HttpServletResponse response) {
 		var token = rawToken(request);
 		response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(XSRF_COOKIE, token.getToken())
-				.path("/").secure(true).sameSite("Lax").build().toString());
+				.path("/").secure(cookies.secure()).sameSite("Lax").build().toString());
 		return ResponseEntity.noContent().build();
 	}
 

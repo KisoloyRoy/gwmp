@@ -20,3 +20,6 @@ server:
   servlet:
     session:
       timeout: 12h
+app:
+  cookie:
+    secure: ${COOKIE_SECURE:true}
