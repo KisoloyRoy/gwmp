@@ -17,6 +17,7 @@ Sources: `docs/superpowers/plans/2026-12-13-plan-1-access.md`, `docs/superpowers
 | GET | `/api/groups` | `ORG_MANAGE` (proposed) | List teams and custom groups |
 | POST | `/api/groups` | `ORG_MANAGE` | Create a team or custom group |
 | POST | `/api/groups/{id}/members` | `ORG_MANAGE` | Add a person to a group (idempotent) |
+| DELETE | `/api/groups/{id}/members/{personId}` | `ORG_MANAGE` | Remove a person from a group (no-op if not a member) |
 | GET | `/api/items` | signed in; returns only viewable items | List items the caller can view, plus ancestor titles |
 | POST | `/api/items` | `ORG_MANAGE` (top level) or `WORK_CREATE` on the parent | Create an item in the place tree |
 | GET | `/api/grants` | `ACCESS_MANAGE` on the item (proposed for reads) | List who has access at an item or organisation-wide |
@@ -65,6 +66,15 @@ Example body (the field set beyond `status` and `detail` is **proposed**; `detai
   "detail": "The last admin cannot be removed"
 }
 ```
+
+Request-shape errors use the same format, with a generic `detail` that does not echo the input:
+
+| Case | Status | Example |
+| --- | --- | --- |
+| A path variable or query parameter of the wrong type (for example a malformed uuid) | 400 | `DELETE /api/grants/not-a-uuid`, `GET /api/grants?itemId=abc` |
+| A required query parameter is missing | 400 | |
+| A body that is missing, not JSON, or has a value of the wrong type | 400 | |
+| A body sent with a content type other than JSON | 415 | `POST /api/people` with `Content-Type: text/plain` |
 
 Validation failures (Bean Validation) are `400`. **(proposed)** They add an `errors` array: `[{"field": "password", "message": "must be at least 12 characters"}]`.
 
@@ -229,7 +239,7 @@ Types from the plan: `record NewPerson(String name, String email, String passwor
 
 **Permission:** `ORG_MANAGE`, organisation-wide **(proposed)**. Pickers for non-admins (for example someone with `ACCESS_MANAGE` on a project choosing a person to grant) may need a lighter rule; decide before implementing.
 
-**Query params** (proposed): `active` (boolean, default `true`; `false` returns inactive people; omit to use the default).
+**Query params:** none in Plan 1. The route returns all people of the organisation, active ones first (then by name); there is no `active` filter. Callers filter on the `active` field.
 
 **Success:** `200 OK`, array of `PersonView` (proposed fields)
 
@@ -468,6 +478,35 @@ Request
 ```json
 { "personId": "9c40..." }
 ```
+Response `204` (also on the repeat call).
+
+### 5.4 DELETE /api/groups/{id}/members/{personId}
+
+**Purpose:** remove a person from a group. Repeating the call, or removing someone who is not a member, is harmless.
+
+**Auth / CSRF:** session cookie and `X-XSRF-TOKEN`.
+
+**Permission:** `ORG_MANAGE`.
+
+**Path params:** `id` (uuid) of a group and `personId` (uuid) of a person, both in the caller's organisation.
+
+**Success:** `204 No Content`, also when the person is not a member (no-op, no activity row).
+
+**Errors**
+
+| Status | When |
+| --- | --- |
+| 400 | An id is not a uuid |
+| 401 / 403 | No session or deactivated caller / lacks `ORG_MANAGE` or CSRF token missing |
+| 404 | The group or the person does not exist in the caller's organisation, including valid ids from another organisation |
+| 409 | The person is the last organisation admin and holds that access only through this group |
+
+**Business logic**
+1. Require `ORG_MANAGE`.
+2. Resolve the group and the person in the caller's organisation, else 404.
+3. If the person is not a member, do nothing.
+4. Otherwise apply the last-admin rule (409 if this would leave the organisation with no active admin), delete the membership and write activity `groups / remove_member` in the same transaction.
+
 Response `204` (also on the repeat call).
 
 ---

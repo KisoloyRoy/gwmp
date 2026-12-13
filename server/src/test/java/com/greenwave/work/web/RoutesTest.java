@@ -122,7 +122,6 @@ class RoutesTest extends WebTest {
 				.andExpect(jsonPath("$[?(@.email=='bo@b.test')]").isEmpty())
 				.andReturn().getResponse().getContentAsString();
 		assertThat(body).doesNotContainIgnoringCase("password").doesNotContain("argon2");
-		assertThat(admin(f)).isNotNull();
 	}
 
 	@Test void aPersonIsCreatedByAnAdmin() throws Exception {
@@ -260,10 +259,9 @@ class RoutesTest extends WebTest {
 
 	@Test void aTopLevelItemNeedsOrgManage() throws Exception {
 		var f = fx.access();
-		var created = call(post("/api/items"), admin(f), Map.of("title", "Plant", "ownerId", f.cy().personId().toString()))
+		call(post("/api/items"), admin(f), Map.of("title", "Plant", "ownerId", f.cy().personId().toString()))
 				.andExpect(status().isCreated())
 				.andExpect(header().string("Location", org.hamcrest.Matchers.startsWith("/api/items/")));
-		assertThat(idOf(created)).isNotNull();
 		call(post("/api/items"), cy(), Map.of("title", "Plant")).andExpect(status().isForbidden());
 	}
 
@@ -348,7 +346,6 @@ class RoutesTest extends WebTest {
 		call(post("/api/grants"), ann, Map.of("roleId", role, "personId", cyId, "itemId", other.item().toString()))
 				.andExpect(status().isNotFound());
 		call(delete("/api/grants/" + other.grant()), ann, null).andExpect(status().isNotFound());
-		assertThat(other.admin()).isNotNull();
 	}
 
 	@Test void nobodyGrantsMoreThanTheyHold() throws Exception {
@@ -372,7 +369,6 @@ class RoutesTest extends WebTest {
 		var f = fx.access();
 		var grant = fx.grantPerson(f.admin(), "Viewer", f.admin().personId(), f.project());
 		call(delete("/api/grants/" + grant), cy(), null).andExpect(status().isForbidden());
-		assertThat(grant).isNotNull();
 	}
 
 	@Test void theLastAdminGrantCannotBeRemovedThroughTheApi() throws Exception {
@@ -425,5 +421,113 @@ class RoutesTest extends WebTest {
 		var adminRole = fx.roleId(f.admin(), "Admin");
 		call(put("/api/roles/" + adminRole), admin(f), Map.of("permissions", List.of("WORK_VIEW")))
 				.andExpect(status().isConflict());
+	}
+
+	// ---------------------------------------------------------------- request-error shapes and check order
+
+	private void assertProblem(ResultActions r, int status, String title) throws Exception {
+		r.andExpect(status().is(status)).andExpect(jsonPath("$.status").value(status))
+				.andExpect(jsonPath("$.title").value(title)).andExpect(jsonPath("$.detail").isString())
+				.andExpect(header().string("Content-Type", org.hamcrest.Matchers.containsString("problem+json")));
+	}
+
+	@Test void aMalformedIdOrParameterIsABadRequestInTheErrorShape() throws Exception {
+		var f = fx.access();
+		var ann = admin(f);
+		var bad = call(delete("/api/grants/not-a-uuid"), ann, null);
+		assertProblem(bad, 400, "INVALID");
+		bad.andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("not-a-uuid"))));
+		assertProblem(read("/api/grants?itemId=abc", ann), 400, "INVALID");
+		assertProblem(call(post("/api/people/not-a-uuid/deactivate"), ann, null), 400, "INVALID");
+	}
+
+	@Test void aBodyWithTheWrongContentTypeIsUnsupportedMediaTypeInTheErrorShape() throws Exception {
+		var f = fx.access();
+		var xsrf = Logins.csrf(mvc);
+		var r = mvc.perform(post("/api/people").cookie(xsrf, admin(f)).header("X-XSRF-TOKEN", xsrf.getValue())
+				.contentType(MediaType.TEXT_PLAIN).content("hello"));
+		assertProblem(r, 415, "INVALID");
+	}
+
+	@Test void aWrongMethodIsMethodNotAllowedInTheErrorShape() throws Exception {
+		var f = fx.access();
+		var r = call(put("/api/people"), admin(f), "{}");
+		assertProblem(r, 405, "INVALID");
+		r.andExpect(header().exists("Allow"));
+	}
+
+	@Test void inputIsValidatedBeforeTheManagerIsLookedUp() throws Exception {
+		var f = fx.access();
+		var other = foreign();
+		var ann = admin(f);
+		call(post("/api/people"), ann, Map.of("name", "Di", "email", "di@a.test", "password", "short",
+				"managerId", other.person().toString())).andExpect(status().isBadRequest());
+		call(post("/api/people"), ann, Map.of("name", "Di", "email", "not-an-email", "password", PW,
+				"managerId", UUID.randomUUID().toString())).andExpect(status().isBadRequest());
+		call(post("/api/people"), cy(), Map.of("name", "Di", "email", "di@a.test", "password", PW,
+				"managerId", other.person().toString())).andExpect(status().isForbidden());
+		call(post("/api/people"), ann, Map.of("name", "Di", "email", "cy@a.test", "password", PW,
+				"managerId", UUID.randomUUID().toString())).andExpect(status().isNotFound());
+		call(post("/api/people"), ann, Map.of("name", "Di", "email", "di@a.test", "password", PW,
+				"managerId", f.cy().personId().toString())).andExpect(status().isCreated());
+	}
+
+	@Test void aChildItemChecksParentThenOwnerThenPermission() throws Exception {
+		var f = fx.access();
+		var other = foreign();
+		var cy = cy(); // no access to the project yet
+		var foreignOwner = other.person().toString();
+		call(post("/api/items"), cy, Map.of("title", "S", "parentId", UUID.randomUUID().toString(),
+				"ownerId", foreignOwner)).andExpect(status().isNotFound()); // parent first
+		call(post("/api/items"), cy, Map.of("title", "S", "parentId", f.project().toString(),
+				"ownerId", foreignOwner)).andExpect(status().isNotFound()); // then owner, before the 403
+		call(post("/api/items"), cy, Map.of("title", "S", "parentId", f.project().toString(),
+				"ownerId", UUID.randomUUID().toString())).andExpect(status().isNotFound());
+		call(post("/api/items"), cy, Map.of("title", "S", "parentId", f.project().toString()))
+				.andExpect(status().isForbidden());
+		call(post("/api/items"), cy, Map.of("title", "Top", "ownerId", foreignOwner))
+				.andExpect(status().isForbidden()); // top level: ORG_MANAGE first
+	}
+
+	@Test void removingTheLastAdminFromTheirGroupIsAConflictThroughTheApi() throws Exception {
+		var f = fx.access(); // Cy is the only member of Team
+		fx.grantGroup(f.admin(), "Admin", f.team(), null);
+		var ann = admin(f);
+		var list = JSON.readTree(read("/api/grants", ann).andReturn().getResponse().getContentAsString());
+		for (var g : list) {
+			if ("Ann".equals(g.get("who").asString())) {
+				call(delete("/api/grants/" + g.get("id").asString()), ann, null).andExpect(status().isNoContent());
+			}
+		}
+		var cy = cy();
+		call(delete("/api/groups/" + f.team() + "/members/" + f.cy().personId()), cy, null)
+				.andExpect(status().isConflict()).andExpect(jsonPath("$.status").value(409));
+		read("/api/groups", cy).andExpect(jsonPath("$[?(@.id=='" + f.team() + "')].memberIds.length()").value(1));
+	}
+
+	@Test void removingAPersonWhoIsNotAMemberIsANoOp() throws Exception {
+		var f = fx.access();
+		var ann = admin(f);
+		var path = "/api/groups/" + f.team() + "/members/" + f.admin().personId(); // Ann is not in Team
+		call(delete(path), ann, null).andExpect(status().isNoContent());
+		call(delete(path), ann, null).andExpect(status().isNoContent());
+		read("/api/groups", ann).andExpect(jsonPath("$[?(@.id=='" + f.team() + "')].memberIds.length()").value(1));
+	}
+
+	@Test void aForeignIdGivesTheSameNotFoundBodyAsARandomId() throws Exception {
+		var f = fx.access();
+		var other = foreign();
+		var ann = admin(f);
+		assertThat(bodyOf(call(delete("/api/grants/" + other.grant()), ann, null)))
+				.isEqualTo(bodyOf(call(delete("/api/grants/" + UUID.randomUUID()), ann, null)));
+		assertThat(bodyOf(call(post("/api/people/" + other.person() + "/deactivate"), ann, null)))
+				.isEqualTo(bodyOf(call(post("/api/people/" + UUID.randomUUID() + "/deactivate"), ann, null)));
+		assertThat(bodyOf(call(delete("/api/groups/" + other.group() + "/members/" + f.cy().personId()), ann, null)))
+				.isEqualTo(bodyOf(call(delete("/api/groups/" + UUID.randomUUID() + "/members/" + f.cy().personId()), ann, null)));
+	}
+
+	private String bodyOf(ResultActions r) throws Exception {
+		r.andExpect(status().isNotFound());
+		return r.andReturn().getResponse().getContentAsString();
 	}
 }
