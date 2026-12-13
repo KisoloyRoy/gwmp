@@ -1,7 +1,12 @@
 package com.greenwave.work.shared;
 
+import java.util.List;
+import java.util.Map;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -12,6 +17,28 @@ public class ApiErrors {
 	public ProblemDetail handle(AppException e) {
 		var problem = ProblemDetail.forStatusAndDetail(status(e.code()), e.getMessage());
 		problem.setTitle(e.code().name());
+		return problem;
+	}
+
+	/** A request body that fails Bean Validation: 400 with the first problem as detail and all of them in "errors". */
+	@ExceptionHandler(MethodArgumentNotValidException.class)
+	public ProblemDetail handle(MethodArgumentNotValidException e) {
+		List<Map<String, String>> errors = e.getBindingResult().getFieldErrors().stream()
+				.map(f -> Map.of("field", f.getField(), "message", String.valueOf(f.getDefaultMessage())))
+				.toList();
+		var detail = errors.isEmpty() ? "Request is not valid"
+				: errors.getFirst().get("field") + ": " + errors.getFirst().get("message");
+		var problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
+		problem.setTitle(Code.INVALID.name());
+		problem.setProperty("errors", errors);
+		return problem;
+	}
+
+	/** A body that is missing, is not JSON, or holds a value of the wrong type or an unknown enum name. */
+	@ExceptionHandler(HttpMessageNotReadableException.class)
+	public ProblemDetail handle(HttpMessageNotReadableException e) {
+		var problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Request body is missing or not valid");
+		problem.setTitle(Code.INVALID.name());
 		return problem;
 	}
 
