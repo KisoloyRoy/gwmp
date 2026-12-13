@@ -1,6 +1,9 @@
 package com.greenwave.work.people;
 
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.beans.factory.ObjectProvider;
@@ -132,6 +135,23 @@ public class People {
 	@Transactional(readOnly = true)
 	public boolean isActive(UUID orgId, UUID personId) {
 		return find(orgId, personId).map(PersonView::active).orElse(false);
+	}
+
+	/**
+	 * Task 7a skeleton. Names of the given people that exist in the organisation (active or not);
+	 * ids that are absent or in another organisation are omitted. Null or empty input -> empty map.
+	 * One query: {@code id = any(cast(string_to_array(?, ',') as uuid[])) and org_id = ?}.
+	 */
+	public Map<UUID, String> names(UUID orgId, Collection<UUID> ids) {
+		throw new UnsupportedOperationException("task 7a");
+	}
+
+	/**
+	 * Task 7a skeleton. The subset of ids that exist in the organisation and are active. Null or
+	 * empty input -> empty set. Used by access.LastAdmins to count organisation admins.
+	 */
+	public Set<UUID> activeAmong(UUID orgId, Collection<UUID> ids) {
+		throw new UnsupportedOperationException("task 7a");
 	}
 
 	private PersonView view(UUID orgId, UUID id) {

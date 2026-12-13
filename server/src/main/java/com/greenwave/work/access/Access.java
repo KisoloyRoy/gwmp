@@ -36,6 +36,10 @@ public class Access {
 	 * May the actor do this to the item? A null item means the organisation as a whole and is
 	 * satisfied only by organisation-wide grants. An item that is unknown or belongs to another
 	 * organisation answers false.
+	 *
+	 * <p>Organisation-level questions (ORG_MANAGE for people, groups, roles; anything about the
+	 * organisation as a whole) MUST pass itemId null: an item-scoped Admin grant makes this method
+	 * answer true for ORG_MANAGE at that item and its descendants, which is not organisation admin.
 	 */
 	public boolean can(Actor actor, Permission permission, UUID itemId) {
 		if (actor == null || actor.orgId() == null || actor.personId() == null || permission == null) {
@@ -66,6 +70,19 @@ public class Access {
 				.param("org", actor.orgId()).param("person", actor.personId())
 				.param("groups", csv(groupIds)).param("scope", csv(scope)).param("perm", permission.name())
 				.query(Boolean.class).single();
+	}
+
+	/**
+	 * Task 7a skeleton. The permissions the actor holds at the item through grants only (direct or
+	 * via a group, at the item or any ancestor, or organisation-wide); itemId null = organisation-wide
+	 * grants only. Unlike {@link #can} the owner rule is NOT applied: this is what Grants and Roles
+	 * use to decide whether the actor may give or take away a role ("nobody grants more than they
+	 * hold"), and a grant flows down to descendants while ownership does not. Empty for an unknown or
+	 * other-organisation item. One query: same WHERE clause as {@link #can} with
+	 * {@code select distinct unnest(r.permissions)} instead of {@code exists}.
+	 */
+	java.util.EnumSet<Permission> grantedAt(Actor actor, UUID itemId) {
+		throw new UnsupportedOperationException("task 7a");
 	}
 
 	/** NOT_FOUND if the item is not in the actor's organisation, then FORBIDDEN if not allowed. */
