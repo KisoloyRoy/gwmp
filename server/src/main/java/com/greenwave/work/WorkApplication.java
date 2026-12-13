@@ -9,7 +9,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class WorkApplication {
 
 	public static void main(String[] args) {
-		// Keep the JVM on UTC so every database session gets a zone PostgreSQL accepts.
+		// JVM default is UTC (PostgreSQL rejects some host zones); per-organisation dates must use the organisation's time zone explicitly, and tests must run via Maven (surefire sets -Duser.timezone=UTC).
 		TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
 		SpringApplication.run(WorkApplication.class, args);
 	}
