@@ -32,7 +32,9 @@ test('gives a role to a chosen group and sends the right body', async () => {
     'POST /api/grants': { id: 'g9' },
   });
   render(<AccessPage itemId="i1" />);
-  await userEvent.selectOptions(await screen.findByLabelText('Who'), 'group:g1');
+  await screen.findByRole('option', { name: 'Automation squad' });
+  await screen.findByRole('option', { name: 'Contributor' });
+  await userEvent.selectOptions(screen.getByLabelText('Who'), 'group:g1');
   await userEvent.selectOptions(screen.getByLabelText('Role'), 'r1');
   await userEvent.click(screen.getByRole('button', { name: 'Add' }));
   await vi.waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
