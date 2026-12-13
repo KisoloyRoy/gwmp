@@ -13,5 +13,10 @@ spring:
     enabled: true
   session:
     store-type: jdbc
+    timeout: 12h
     jdbc:
       initialize-schema: never
+server:
+  servlet:
+    session:
+      timeout: 12h
