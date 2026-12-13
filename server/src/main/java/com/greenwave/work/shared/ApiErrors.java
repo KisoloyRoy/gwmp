@@ -5,10 +5,15 @@ import java.util.Map;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @RestControllerAdvice
 public class ApiErrors {
@@ -38,6 +43,39 @@ public class ApiErrors {
 	@ExceptionHandler(HttpMessageNotReadableException.class)
 	public ProblemDetail handle(HttpMessageNotReadableException e) {
 		var problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Request body is missing or not valid");
+		problem.setTitle(Code.INVALID.name());
+		return problem;
+	}
+
+	/** A path variable or query parameter of the wrong type, such as a malformed uuid. */
+	@ExceptionHandler(MethodArgumentTypeMismatchException.class)
+	public ProblemDetail handle(MethodArgumentTypeMismatchException e) {
+		return invalid("A request parameter is not valid");
+	}
+
+	@ExceptionHandler(MissingServletRequestParameterException.class)
+	public ProblemDetail handle(MissingServletRequestParameterException e) {
+		return invalid("A required request parameter is missing");
+	}
+
+	@ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+	public ProblemDetail handle(HttpMediaTypeNotSupportedException e) {
+		var problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+				"Content type is not supported");
+		problem.setTitle(Code.INVALID.name());
+		return problem;
+	}
+
+	/** A known route called with a method it does not serve; the Allow header is kept. */
+	@ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+	public ResponseEntity<ProblemDetail> handle(HttpRequestMethodNotSupportedException e) {
+		var problem = ProblemDetail.forStatusAndDetail(HttpStatus.METHOD_NOT_ALLOWED, "Method is not supported");
+		problem.setTitle(Code.INVALID.name());
+		return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).headers(e.getHeaders()).body(problem);
+	}
+
+	private static ProblemDetail invalid(String detail) {
+		var problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
 		problem.setTitle(Code.INVALID.name());
 		return problem;
 	}

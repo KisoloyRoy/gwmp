@@ -20,6 +20,9 @@ import org.springframework.web.bind.annotation.RestController;
 import com.greenwave.work.access.Access;
 import com.greenwave.work.access.Permission;
 import com.greenwave.work.auth.CurrentActor;
+import com.greenwave.work.people.People;
+import com.greenwave.work.shared.AppException;
+import com.greenwave.work.shared.Code;
 import com.greenwave.work.tree.ItemView;
 import com.greenwave.work.tree.Items;
 
@@ -33,11 +36,13 @@ class ItemController {
 	private final CurrentActor current;
 	private final Access access;
 	private final Items items;
+	private final People people;
 
-	ItemController(CurrentActor current, Access access, Items items) {
+	ItemController(CurrentActor current, Access access, Items items, People people) {
 		this.current = current;
 		this.access = access;
 		this.items = items;
+		this.people = people;
 	}
 
 	/** The items the caller may view, plus the titles of the ancestors they cannot view. */
@@ -71,6 +76,13 @@ class ItemController {
 			access.require(actor, Permission.ORG_MANAGE, null);
 		}
 		else {
+			// parent 404, then owner 404 (unknown or foreign), then the WORK_CREATE 403
+			if (!items.exists(actor.orgId(), body.parentId())) {
+				throw new AppException(Code.NOT_FOUND, "Item not found");
+			}
+			if (body.ownerId() != null) {
+				people.get(actor, body.ownerId());
+			}
 			access.require(actor, Permission.WORK_CREATE, body.parentId());
 		}
 		var id = items.create(actor, body.title(), body.parentId(), body.ownerId());

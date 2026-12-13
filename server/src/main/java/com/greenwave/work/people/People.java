@@ -46,16 +46,25 @@ public class People {
 
 	@Transactional
 	public UUID create(Actor actor, NewPerson p) {
-		return insert(actor.orgId(), actor.personId(), p);
+		return insert(actor.orgId(), actor.personId(), p, Code.INVALID);
+	}
+
+	/**
+	 * As {@link #create(Actor, NewPerson)}, but an unknown manager, or one in another organisation, is
+	 * NOT_FOUND ("Person not found"), still checked after the input validation. Used by the REST route.
+	 */
+	@Transactional
+	public UUID createUnderManager(Actor actor, NewPerson p) {
+		return insert(actor.orgId(), actor.personId(), p, Code.NOT_FOUND);
 	}
 
 	/** First admin of a new organisation; there is no signed-in person yet. Used only by setup. */
 	@Transactional
 	public UUID addFirst(UUID orgId, NewPerson p) {
-		return insert(orgId, null, p);
+		return insert(orgId, null, p, Code.INVALID);
 	}
 
-	private UUID insert(UUID orgId, UUID actorId, NewPerson p) {
+	private UUID insert(UUID orgId, UUID actorId, NewPerson p, Code missingManager) {
 		if (p == null || p.name() == null || p.name().isBlank()) {
 			throw new AppException(Code.INVALID, "Name is required");
 		}
@@ -67,7 +76,8 @@ public class People {
 			throw new AppException(Code.INVALID, "Password must be at least " + MIN_PASSWORD + " characters");
 		}
 		if (p.managerId() != null && !exists(orgId, p.managerId())) {
-			throw new AppException(Code.INVALID, "Manager not found");
+			throw missingManager == Code.NOT_FOUND ? new AppException(Code.NOT_FOUND, "Person not found")
+					: new AppException(Code.INVALID, "Manager not found");
 		}
 		if (jdbc.sql("select count(*) from people where email = ?").param(email).query(Long.class).single() > 0) {
 			throw new AppException(Code.CONFLICT, "That email is already in use");

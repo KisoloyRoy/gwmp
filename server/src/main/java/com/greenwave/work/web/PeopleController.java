@@ -47,10 +47,8 @@ class PeopleController {
 	ResponseEntity<IdBody> create(@Valid @RequestBody NewPersonRequest body) {
 		var actor = current.require();
 		access.require(actor, Permission.ORG_MANAGE, null);
-		if (body.managerId() != null) {
-			people.get(actor, body.managerId()); // another organisation's person is 404, like an unknown one
-		}
-		var id = people.create(actor, new NewPerson(body.name(), body.email(), body.password(), body.managerId()));
+		// People validates the input first, then resolves the manager (404 if unknown or foreign), then the email
+		var id = people.createUnderManager(actor, new NewPerson(body.name(), body.email(), body.password(), body.managerId()));
 		return Created.at("/api/people", id);
 	}
 
