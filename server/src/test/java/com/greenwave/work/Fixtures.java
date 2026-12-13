@@ -59,6 +59,12 @@ public class Fixtures {
 		return insertGrant(by, roleName, null, groupId, itemId);
 	}
 
+	/** The id of the role with this name in the actor's organisation. */
+	public UUID roleId(Actor in, String roleName) {
+		return jdbc.sql("select id from roles where org_id = ? and name = ?")
+				.param(in.orgId()).param(roleName).query(UUID.class).single();
+	}
+
 	private UUID insertGrant(Actor by, String roleName, UUID personId, UUID groupId, UUID itemId) {
 		var roleId = jdbc.sql("select id from roles where org_id = ? and name = ?")
 				.param(by.orgId()).param(roleName).query(UUID.class).single();
