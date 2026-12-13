@@ -1,13 +1,48 @@
+# Customer deployment: one command, `docker compose up -d --build`, with the settings in .env (see .env.example).
+# The database has no published port; only the app (8080) is reachable from outside the host.
 services:
   db:
-    image: postgres:16
+    image: postgres:16.16
+    restart: unless-stopped
     environment:
       POSTGRES_DB: work
-      POSTGRES_USER: work
-      POSTGRES_PASSWORD: work
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ${DB_USER:-work}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env (see .env.example)}
     volumes:
       - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d work"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/work
+      DB_USER: ${DB_USER:-work}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env (see .env.example)}
+      # First organisation and admin: used only while the database has no organisation yet.
+      ORG_NAME: ${ORG_NAME:-}
+      ADMIN_NAME: ${ADMIN_NAME:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # true (default): sign-in cookies are sent only over HTTPS or on localhost. Set false only for a trusted network without TLS.
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    ports:
+      - "8080:8080"
+    healthcheck:
+      # The JRE image has no curl; bash opens a TCP connection to the port the server listens on.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
 volumes:
   dbdata:
