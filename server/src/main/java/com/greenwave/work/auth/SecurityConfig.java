@@ -29,8 +29,8 @@ class SecurityConfig {
 	}
 
 	/**
-	 * Same cookie as csrf.spa() uses (XSRF-TOKEN, readable by the page). Used by GET /api/csrf to
-	 * write the cookie explicitly, because the deferred token is not written on that request.
+	 * The same cookie store csrf.spa() reads (XSRF-TOKEN). GET /api/csrf uses it to obtain the raw
+	 * token; the cookie itself is written by the controller with Secure and SameSite=Lax.
 	 */
 	@Bean
 	CsrfTokenRepository csrfTokenRepository() {
@@ -59,13 +59,14 @@ class SecurityConfig {
 						.requestMatchers(HttpMethod.DELETE, "/api/session").permitAll()
 						.requestMatchers(HttpMethod.GET, "/api/csrf").permitAll()
 						.requestMatchers("/api/**").authenticated()
-						.anyRequest().permitAll())
+						.requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico").permitAll()
+						.anyRequest().denyAll())
 				.exceptionHandling(e -> e
 						.authenticationEntryPoint((request, response, ex) ->
 								Problems.write(response, json, Code.UNAUTHORISED, "Sign in required"))
 						.accessDeniedHandler((request, response, ex) ->
 								Problems.write(response, json, Code.FORBIDDEN, "Missing or invalid security token")))
-				.addFilterBefore(new ActiveAccountFilter(people, json), AuthorizationFilter.class)
+				.addFilterBefore(new ActiveAccountFilter(people), AuthorizationFilter.class)
 				.formLogin(f -> f.disable())
 				.httpBasic(b -> b.disable())
 				.logout(l -> l.disable())

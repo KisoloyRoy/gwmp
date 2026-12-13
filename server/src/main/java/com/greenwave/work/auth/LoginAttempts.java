@@ -5,15 +5,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * Counts failed sign-ins per normalised email in memory. Five failures inside a sliding
- * fifteen-minute window lock that email. Lost on restart, which is accepted for Plan 1.
+ * Counts sign-in attempts per normalised email in memory. At most {@link #LIMIT} attempts may be
+ * admitted for one email inside a sliding {@link #WINDOW}; an attempt is counted when it is
+ * admitted, before its password is checked, so parallel requests cannot all slip past the limit.
+ * A successful sign-in clears the email. The map never holds more than {@link #MAX_KEYS} emails:
+ * expired entries are swept at most once per {@link #SWEEP_EVERY} when full, and if it is still
+ * full the oldest entry is evicted. State is lost on restart, which is accepted for Plan 1.
  */
 @Component
 public class LoginAttempts {
@@ -21,9 +25,16 @@ public class LoginAttempts {
 	static final int LIMIT = 5;
 	static final Duration WINDOW = Duration.ofMinutes(15);
 	static final int MAX_KEYS = 10_000;
+	static final Duration SWEEP_EVERY = Duration.ofSeconds(60);
 
 	private final Clock clock;
-	private final Map<String, Deque<Instant>> failures = new HashMap<>();
+	private final Map<String, Deque<Instant>> attempts = new LinkedHashMap<>(16, 0.75f, false) {
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<String, Deque<Instant>> eldest) {
+			return size() > MAX_KEYS;
+		}
+	};
+	private Instant nextSweep = Instant.MIN;
 
 	@Autowired
 	public LoginAttempts() {
@@ -34,45 +45,47 @@ public class LoginAttempts {
 		this.clock = clock;
 	}
 
-	public synchronized boolean locked(String normalisedEmail) {
-		var recent = recent(normalisedEmail, clock.instant());
-		return recent != null && recent.size() >= LIMIT;
-	}
-
-	public synchronized void failed(String normalisedEmail) {
+	/**
+	 * Reserves one attempt for this email. Returns false, without counting, when the email already
+	 * has {@link #LIMIT} attempts in the window. Must be called before the password is checked.
+	 */
+	public synchronized boolean tryAcquire(String normalisedEmail) {
 		var now = clock.instant();
-		if (failures.size() > MAX_KEYS) {
-			var cutoff = now.minus(WINDOW);
-			failures.entrySet().removeIf(e -> {
-				prune(e.getValue(), cutoff);
-				return e.getValue().isEmpty();
-			});
+		var cutoff = now.minus(WINDOW);
+		var deque = attempts.get(normalisedEmail);
+		if (deque == null) {
+			if (attempts.size() >= MAX_KEYS && !now.isBefore(nextSweep)) {
+				attempts.entrySet().removeIf(e -> {
+					prune(e.getValue(), cutoff);
+					return e.getValue().isEmpty();
+				});
+				nextSweep = now.plus(SWEEP_EVERY);
+			}
+			deque = new ArrayDeque<>();
+			attempts.put(normalisedEmail, deque);
 		}
-		var deque = failures.computeIfAbsent(normalisedEmail, k -> new ArrayDeque<>());
-		prune(deque, now.minus(WINDOW));
+		prune(deque, cutoff);
+		if (deque.size() >= LIMIT) {
+			return false;
+		}
 		deque.addLast(now);
+		return true;
 	}
 
+	/** A correct password clears the email's attempts. */
 	public synchronized void succeeded(String normalisedEmail) {
-		failures.remove(normalisedEmail);
+		attempts.remove(normalisedEmail);
 	}
 
 	/** Tests only. */
-	public synchronized void reset() {
-		failures.clear();
+	synchronized void reset() {
+		attempts.clear();
+		nextSweep = Instant.MIN;
 	}
 
-	private Deque<Instant> recent(String key, Instant now) {
-		var deque = failures.get(key);
-		if (deque == null) {
-			return null;
-		}
-		prune(deque, now.minus(WINDOW));
-		if (deque.isEmpty()) {
-			failures.remove(key);
-			return null;
-		}
-		return deque;
+	/** Tests only. */
+	synchronized int size() {
+		return attempts.size();
 	}
 
 	private static void prune(Deque<Instant> deque, Instant cutoff) {

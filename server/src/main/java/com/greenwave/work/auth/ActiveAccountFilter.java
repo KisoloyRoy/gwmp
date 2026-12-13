@@ -7,29 +7,24 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-import org.springframework.http.HttpMethod;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-import com.greenwave.work.auth.internal.Problems;
 import com.greenwave.work.auth.internal.SignedIn;
 import com.greenwave.work.people.People;
-import com.greenwave.work.shared.Code;
-
-import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Ends the session of a person who is no longer active, so a deactivation takes effect on the
- * next request. Constructed by SecurityConfig, not registered as a bean.
+ * next request. The chain always continues: routes that need a person are then answered 401 by
+ * AuthorizationFilter, and public routes (sign-in, CSRF bootstrap) work with a stale cookie.
+ * Constructed by SecurityConfig, not registered as a bean.
  */
 public class ActiveAccountFilter extends OncePerRequestFilter {
 
 	private final People people;
-	private final JsonMapper json;
 
-	public ActiveAccountFilter(People people, JsonMapper json) {
+	public ActiveAccountFilter(People people) {
 		this.people = people;
-		this.json = json;
 	}
 
 	@Override
@@ -43,18 +38,7 @@ public class ActiveAccountFilter extends OncePerRequestFilter {
 				session.invalidate();
 			}
 			SecurityContextHolder.clearContext();
-			if (isSignInOrSignOut(request)) {
-				chain.doFilter(request, response);
-				return;
-			}
-			Problems.write(response, json, Code.UNAUTHORISED, "Sign in required");
-			return;
 		}
 		chain.doFilter(request, response);
-	}
-
-	private static boolean isSignInOrSignOut(HttpServletRequest request) {
-		return "/api/session".equals(request.getRequestURI())
-				&& (HttpMethod.POST.matches(request.getMethod()) || HttpMethod.DELETE.matches(request.getMethod()));
 	}
 }
