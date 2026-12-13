@@ -1,0 +1,6 @@
+# Development only: publishes PostgreSQL on 127.0.0.1 so the server can run from the IDE or
+# `./mvnw spring-boot:run`. Use:  docker compose -f docker-compose.yml -f compose.dev.yml up -d db
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
