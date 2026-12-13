@@ -2,7 +2,7 @@
 # The database has no published port; only the app (8080) is reachable from outside the host.
 services:
   db:
-    image: postgres:16
+    image: postgres:16.16
     restart: unless-stopped
     environment:
       POSTGRES_DB: work
@@ -32,6 +32,8 @@ services:
       ADMIN_NAME: ${ADMIN_NAME:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # true (default): sign-in cookies are sent only over HTTPS or on localhost. Set false only for a trusted network without TLS.
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
     ports:
       - "8080:8080"
     healthcheck:
