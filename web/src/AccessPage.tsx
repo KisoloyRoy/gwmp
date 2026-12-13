@@ -112,7 +112,12 @@ export function AccessPage({ itemId }: Props) {
               <td style={styles.cell}>{grant.role}</td>
               <td style={styles.cell}>{grant.givenBy}</td>
               <td style={styles.cell}>
-                <button type="button" onClick={() => remove(grant.id)} style={styles.secondaryButton}>
+                <button
+                  type="button"
+                  aria-label={`Remove ${grant.who}`}
+                  onClick={() => remove(grant.id)}
+                  style={styles.secondaryButton}
+                >
                   Remove
                 </button>
               </td>

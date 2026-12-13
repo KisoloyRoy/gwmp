@@ -9,7 +9,7 @@ test('shows who has access and surfaces a refusal', async () => {
             'DELETE /api/grants/1': { status: 409, detail: 'The last admin cannot be removed' } });
   render(<AccessPage itemId={null} />);
   await screen.findByText('Automation squad');
-  await userEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  await userEvent.click(screen.getByRole('button', { name: /Remove/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('last admin');
 });
 
@@ -41,4 +41,15 @@ test('gives a role to a chosen group and sends the right body', async () => {
   expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
     roleId: 'r1', personId: null, groupId: 'g1', itemId: 'i1',
   });
+});
+
+test('shows a readable alert when a success answer is not JSON', async () => {
+  mockApi({
+    'GET /api/grants': new Response('<html>Proxy error</html>', {
+      status: 200,
+      headers: { 'Content-Type': 'text/html' },
+    }),
+  });
+  render(<AccessPage itemId={null} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('unexpected response');
 });

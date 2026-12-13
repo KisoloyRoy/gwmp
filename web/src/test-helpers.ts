@@ -11,7 +11,7 @@ function isFailure(value: unknown): value is ApiFailure {
 /**
  * Replaces global fetch. Keys are "METHOD /path" (query string ignored).
  * A value is the JSON body for a 200 response, `null` for a 204 response, or
- * { status, detail } for a ProblemDetail error. An unmocked GET answers [];
+ * { status, detail } for a ProblemDetail error, or a Response used as-is. An unmocked GET answers [];
  * an unmocked write throws so the test fails loudly.
  */
 export function mockApi(routes: Record<string, Route>) {
@@ -28,6 +28,7 @@ export function mockApi(routes: Record<string, Route>) {
       throw new Error(`Unmocked request: ${key}`);
     }
     const route = routes[key];
+    if (route instanceof Response) return route;
     if (isFailure(route)) {
       return json(route.status, {
         type: 'about:blank',

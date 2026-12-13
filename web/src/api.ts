@@ -54,6 +54,19 @@ function xsrfToken(): string {
   return entry ? decodeURIComponent(entry.slice('XSRF-TOKEN='.length)) : '';
 }
 
+type Parsed = { ok: true; value: unknown } | { ok: false };
+
+function parseBody(text: string): Parsed {
+  if (text.trim() === '') return { ok: false };
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+type ProblemBody = { detail?: string; title?: string } | null;
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (method !== 'GET') {
@@ -71,13 +84,25 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (response.status === 204) {
     return undefined as T;
   }
-  const data = await response.json().catch(() => null);
+  const parsed = parseBody(await response.text());
   if (!response.ok) {
-    const message: string =
-      data?.detail ?? data?.title ?? `Request failed (${response.status})`;
-    throw new ApiError(response.status, message);
+    const problem = parsed.ok ? (parsed.value as ProblemBody) : null;
+    throw new ApiError(
+      response.status,
+      problem?.detail ?? problem?.title ?? `Request failed (${response.status})`,
+    );
   }
-  return data as T;
+  // A success answer must be JSON. An HTML page from a proxy would otherwise
+  // reach the screens as data and break them.
+  if (!parsed.ok) {
+    throw new ApiError(response.status, 'The server sent an unexpected response. Try again.');
+  }
+  return parsed.value as T;
+}
+
+/** Makes the server issue the XSRF-TOKEN cookie. Call at start-up, before any write. */
+export function csrf(): Promise<void> {
+  return request<void>('GET', '/api/csrf');
 }
 
 /** Returns the signed-in person, or null when nobody is signed in. */
