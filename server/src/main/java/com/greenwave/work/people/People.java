@@ -89,6 +89,16 @@ public class People {
 		return id;
 	}
 
+	/** The people of the actor's organisation, active first, then by name. Open to any actor of it. */
+	@Transactional(readOnly = true)
+	public java.util.List<PersonView> list(Actor actor) {
+		return jdbc.sql("select " + COLUMNS + " from people where org_id = ? order by active desc, name, id")
+				.param(actor.orgId())
+				.query((rs, n) -> new PersonView(rs.getObject("id", UUID.class), rs.getString("name"),
+						rs.getString("email"), rs.getObject("manager_id", UUID.class), rs.getBoolean("active")))
+				.list();
+	}
+
 	@Transactional(readOnly = true)
 	public PersonView get(Actor actor, UUID id) {
 		return find(actor.orgId(), id).orElseThrow(() -> new AppException(Code.NOT_FOUND, "Person not found"));
