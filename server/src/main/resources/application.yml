@@ -2,7 +2,7 @@ spring:
   application:
     name: work
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/work}
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/work?logServerErrorDetail=false}
     username: ${DB_USER:work}
     password: ${DB_PASSWORD:work}
   jpa:

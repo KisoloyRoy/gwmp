@@ -1,5 +1,7 @@
 package com.greenwave.work.auth;
 
+import jakarta.servlet.DispatcherType;
+
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -30,11 +32,13 @@ class SecurityConfig {
 
 	/**
 	 * The same cookie store csrf.spa() reads (XSRF-TOKEN). GET /api/csrf uses it to obtain the raw
-	 * token; the cookie itself is written by the controller with Secure and SameSite=Lax.
+	 * token; its own Set-Cookie carries the same Secure and SameSite=Lax as the controller's.
 	 */
 	@Bean
-	CsrfTokenRepository csrfTokenRepository() {
-		return CookieCsrfTokenRepository.withHttpOnlyFalse();
+	CsrfTokenRepository csrfTokenRepository(CookieSettings cookies) {
+		var repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+		repository.setCookieCustomizer(c -> c.secure(cookies.secure()).sameSite("Lax"));
+		return repository;
 	}
 
 	/** Spring Boot does not apply server.servlet.session.cookie.* to Spring Session; this does. */
@@ -52,9 +56,10 @@ class SecurityConfig {
 	@Bean
 	SecurityFilterChain api(HttpSecurity http, People people, JsonMapper json, SecurityContextRepository repo,
 			CsrfTokenRepository csrfTokens) throws Exception {
-		http.csrf(c -> c.spa())
+		http.csrf(c -> c.spa().csrfTokenRepository(csrfTokens))
 				.securityContext(c -> c.securityContextRepository(repo))
 				.authorizeHttpRequests(a -> a
+						.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
 						.requestMatchers(HttpMethod.POST, "/api/session").permitAll()
 						.requestMatchers(HttpMethod.DELETE, "/api/session").permitAll()
 						.requestMatchers(HttpMethod.GET, "/api/csrf").permitAll()
@@ -63,9 +68,9 @@ class SecurityConfig {
 						.anyRequest().denyAll())
 				.exceptionHandling(e -> e
 						.authenticationEntryPoint((request, response, ex) ->
-								Problems.write(response, json, Code.UNAUTHORISED, "Sign in required"))
+								Problems.write(request, response, json, Code.UNAUTHORISED, "Sign in required"))
 						.accessDeniedHandler((request, response, ex) ->
-								Problems.write(response, json, Code.FORBIDDEN, "Missing or invalid security token")))
+								Problems.write(request, response, json, Code.FORBIDDEN, "Missing or invalid security token")))
 				.addFilterBefore(new ActiveAccountFilter(people), AuthorizationFilter.class)
 				.formLogin(f -> f.disable())
 				.httpBasic(b -> b.disable())

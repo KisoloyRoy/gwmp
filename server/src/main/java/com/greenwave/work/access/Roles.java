@@ -47,7 +47,7 @@ public class Roles {
 		defaults.put("Viewer", EnumSet.of(WORK_VIEW));
 		var ids = new LinkedHashMap<String, UUID>();
 		defaults.forEach((name, permissions) -> {
-			var csv = permissions.stream().map(Permission::name).collect(Collectors.joining(","));
+			var csv = Permission.toCsv(permissions);
 			var id = jdbc.sql("""
 					insert into roles(org_id, name, permissions)
 					values (?, ?, cast(string_to_array(?, ',') as text[])) returning id

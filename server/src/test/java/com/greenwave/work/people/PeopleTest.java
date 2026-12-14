@@ -12,7 +12,13 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import java.time.Duration;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
 import com.greenwave.work.Fixtures;
+import com.greenwave.work.activity.ActivityLog;
 import com.greenwave.work.IntegrationTest;
 import com.greenwave.work.shared.AppException;
 import com.greenwave.work.shared.Code;
@@ -23,6 +29,10 @@ class PeopleTest extends IntegrationTest {
 	@Autowired Fixtures fx;
 	@Autowired People people;
 	@Autowired JdbcClient jdbc;
+
+	@Autowired ActivityLog log;
+	@Autowired PasswordEncoder encoder;
+	@Autowired ObjectProvider<DeactivationGuard> guards;
 
 	@MockitoBean DeactivationGuard guard;
 
@@ -73,7 +83,7 @@ class PeopleTest extends IntegrationTest {
 	@Test void managerMustBeInTheSameOrganisation() {
 		var a = fx.org("A"); var b = fx.org("B");
 		assertThatThrownBy(() -> people.create(a, new NewPerson("Cy", "cy@a.test", PW, b.personId())))
-				.extracting("code").isEqualTo(Code.INVALID);
+				.extracting("code").isEqualTo(Code.NOT_FOUND);
 	}
 
 	@Test void passwordIsHashedAndCredentialsAreFound() {
@@ -159,5 +169,39 @@ class PeopleTest extends IntegrationTest {
 	@Test void unknownIdIsNotFound() {
 		var a = fx.org("A");
 		assertThatThrownBy(() -> people.get(a, UUID.randomUUID())).extracting("code").isEqualTo(Code.NOT_FOUND);
+	}
+
+	@Test void controlCharacterEmailIsInvalid() {
+		var a = fx.org("A");
+		assertThatThrownBy(() -> people.create(a, new NewPerson("Cy", "\u0001cy@a.test", PW, null)))
+				.extracting("code").isEqualTo(Code.INVALID);
+		assertThatThrownBy(() -> people.create(a, new NewPerson("Cy", "cy@a.test\u001b", PW, null)))
+				.extracting("code").isEqualTo(Code.INVALID);
+	}
+
+	@Test void nonAsciiEmailIsInvalidAndNeverSignsIn() {
+		var a = fx.org("A");
+		assertThatThrownBy(() -> people.create(a, new NewPerson("Cy", "\u0130@x.com", PW, null)))
+				.extracting("code").isEqualTo(Code.INVALID);
+		assertThat(people.authenticate("\u0130@x.com", PW)).isEmpty();
+		assertThat(people.authenticate("\u0001ann@a.test", PW)).isEmpty();
+	}
+
+	@Test void normaliserIsTheSingleDefinition() {
+		assertThat(People.normaliseEmail("\u0001 A@X.com ")).isEqualTo("a@x.com");
+		assertThat(People.normaliseEmail(null)).isEmpty();
+	}
+
+	@Test void saturatedHashingSlotsGiveTooManyAndReleaseCleanly() {
+		var a = fx.org("A");
+		var small = new People(jdbc, log, encoder, guards, 1, Duration.ofMillis(100));
+		var slots = small.hashingSlots();
+		slots.acquireUninterruptibly();
+		assertThatThrownBy(() -> small.authenticate("ann@a.test", PW)).extracting("code").isEqualTo(Code.TOO_MANY);
+		assertThatThrownBy(() -> small.addFirst(a.orgId(), new NewPerson("Dee", "dee@a.test", PW, null)))
+				.extracting("code").isEqualTo(Code.TOO_MANY);
+		slots.release();
+		assertThat(small.authenticate("ann@a.test", PW)).contains(a);
+		assertThat(slots.availablePermits()).isEqualTo(1);
 	}
 }

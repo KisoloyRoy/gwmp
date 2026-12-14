@@ -14,6 +14,7 @@ import com.greenwave.work.groups.Groups;
 import com.greenwave.work.shared.Actor;
 import com.greenwave.work.shared.AppException;
 import com.greenwave.work.shared.Code;
+import com.greenwave.work.shared.Csv;
 import com.greenwave.work.tree.Items;
 
 /**
@@ -69,7 +70,7 @@ public class Access {
 				     and :perm = any(r.permissions))
 				""")
 				.param("org", actor.orgId()).param("person", actor.personId())
-				.param("groups", csv(groupIds)).param("scope", csv(scope)).param("perm", permission.name())
+				.param("groups", Csv.ids(groupIds)).param("scope", Csv.ids(scope)).param("perm", permission.name())
 				.query(Boolean.class).single();
 	}
 
@@ -103,7 +104,7 @@ public class Access {
 				        or g.item_id = any(cast(string_to_array(:scope, ',') as uuid[])))
 				""")
 				.param("org", actor.orgId()).param("person", actor.personId())
-				.param("groups", csv(groupIds)).param("scope", csv(scope))
+				.param("groups", Csv.ids(groupIds)).param("scope", Csv.ids(scope))
 				.query(String.class).list();
 		names.forEach(name -> granted.add(Permission.valueOf(name)));
 		return granted;
@@ -119,7 +120,4 @@ public class Access {
 		}
 	}
 
-	private static String csv(Collection<UUID> ids) {
-		return ids.stream().filter(Objects::nonNull).map(UUID::toString).collect(Collectors.joining(","));
-	}
 }

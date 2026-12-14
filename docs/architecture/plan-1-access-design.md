@@ -7,6 +7,7 @@ Conventions used below:
 - "Throws X" means `throw new AppException(Code.X, "<detail>")`. The detail text is user-facing (the SPA shows it).
 - All Java is in `com.greenwave.work.<module>`. A module's public API is exactly the types in its top package. Implementation goes in `<module>.internal` (Task 2 already uses `people.internal`). Public service types are concrete Spring `@Service`/`@Component` classes, not interface + impl.
 - Persistence for Tasks 3-7: `JdbcClient` only (no new JPA entities). Reason: recursive CTEs, `text[]` and `uuid` array parameters are simpler and `ddl-auto=validate` then has nothing new to validate. Task 2 keeps whatever it used.
+- No JPA entities exist in the code, so `spring.jpa.hibernate.ddl-auto=validate` is nominal: it validates nothing. Flyway migrations are the only schema authority. The JPA dependency stays as is.
 - Every UUID-taking lookup filters by `org_id`. An id that exists in another organisation behaves exactly like a missing id.
 
 ---

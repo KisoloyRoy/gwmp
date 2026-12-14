@@ -148,4 +148,13 @@ class GroupsTest extends IntegrationTest {
 	@Test void groupsTableNameIsUsableUnquoted() {
 		assertThat(jdbc.sql("select count(*) from groups").query(Long.class).single()).isZero();
 	}
+
+	@Test void anInactiveLeadIsInvalidAfterTheNotFoundChecks() {
+		var a = fx.org("A");
+		var cy = people.create(a, new NewPerson("Cy", "cy@a.test", PW, null));
+		people.deactivate(a, cy);
+		assertThatThrownBy(() -> groups.create(a, "T", Kind.TEAM, cy)).extracting("code").isEqualTo(Code.INVALID);
+		assertThatThrownBy(() -> groups.create(a, "T", Kind.TEAM, java.util.UUID.randomUUID()))
+				.extracting("code").isEqualTo(Code.NOT_FOUND);
+	}
 }

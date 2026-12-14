@@ -13,6 +13,7 @@ import com.greenwave.work.people.People;
 import com.greenwave.work.shared.Actor;
 import com.greenwave.work.shared.AppException;
 import com.greenwave.work.shared.Code;
+import com.greenwave.work.shared.Limits;
 
 /**
  * The place tree. Does not check permissions; the web layer and Access do that.
@@ -38,8 +39,8 @@ public class Items {
 		if (parentId != null && !exists(actor.orgId(), parentId)) {
 			throw new AppException(Code.NOT_FOUND, "Parent not found");
 		}
-		if (ownerId != null) {
-			people.get(actor, ownerId);
+		if (ownerId != null && !people.get(actor, ownerId).active()) {
+			throw new AppException(Code.INVALID, "This person is not active");
 		}
 		var trimmed = title.trim();
 		var id = jdbc.sql("""
@@ -64,10 +65,10 @@ public class Items {
 				  select id, parent_id, 0 from work_items where id = :item and org_id = :org
 				  union all
 				  select w.id, w.parent_id, up.depth + 1 from work_items w join up on w.id = up.parent_id
-				   where w.org_id = :org and up.depth < 64)
+				   where w.org_id = :org and up.depth < :max)
 				select id from up order by depth
 				""")
-				.param("item", itemId).param("org", orgId)
+				.param("item", itemId).param("org", orgId).param("max", Limits.MAX_TREE_DEPTH)
 				.query(UUID.class).list();
 	}
 

@@ -1,6 +1,5 @@
 package com.greenwave.work.auth;
 
-import java.util.Locale;
 import java.util.UUID;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,6 +32,9 @@ public class SessionController {
 
 	/** RFC 5321 limit for an address; longer input is refused before it reaches the throttle. */
 	static final int MAX_EMAIL = 254;
+
+	/** Longest password accepted at sign-in; bounds the Argon2 work one request can demand. */
+	static final int MAX_PASSWORD = 1024;
 
 	static final String XSRF_COOKIE = "XSRF-TOKEN";
 
@@ -99,7 +101,10 @@ public class SessionController {
 		if (body.email().length() > MAX_EMAIL) {
 			throw new AppException(Code.INVALID, "Email is too long");
 		}
-		var key = body.email().strip().toLowerCase(Locale.ROOT);
+		if (body.password().length() > MAX_PASSWORD) {
+			throw new AppException(Code.INVALID, "Password is too long");
+		}
+		var key = People.normaliseEmail(body.email());
 		if (!attempts.tryAcquire(key)) {
 			throw new AppException(Code.TOO_MANY, "Too many sign-in attempts. Try again later");
 		}
