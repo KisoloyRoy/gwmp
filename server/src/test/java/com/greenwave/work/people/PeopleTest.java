@@ -17,6 +17,9 @@ import java.time.Duration;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import com.greenwave.work.Fixtures;
 import com.greenwave.work.activity.ActivityLog;
 import com.greenwave.work.IntegrationTest;
@@ -31,6 +34,8 @@ class PeopleTest extends IntegrationTest {
 	@Autowired JdbcClient jdbc;
 
 	@Autowired ActivityLog log;
+	@Autowired PlatformTransactionManager txManager;
+	@Autowired javax.sql.DataSource dataSource;
 	@Autowired PasswordEncoder encoder;
 	@Autowired ObjectProvider<DeactivationGuard> guards;
 
@@ -194,7 +199,7 @@ class PeopleTest extends IntegrationTest {
 
 	@Test void saturatedHashingSlotsGiveTooManyAndReleaseCleanly() {
 		var a = fx.org("A");
-		var small = new People(jdbc, log, encoder, guards, 1, Duration.ofMillis(100));
+		var small = new People(jdbc, log, encoder, guards, new TransactionTemplate(txManager), 1, Duration.ofMillis(100));
 		var slots = small.hashingSlots();
 		slots.acquireUninterruptibly();
 		assertThatThrownBy(() -> small.authenticate("ann@a.test", PW)).extracting("code").isEqualTo(Code.TOO_MANY);
@@ -203,5 +208,64 @@ class PeopleTest extends IntegrationTest {
 		slots.release();
 		assertThat(small.authenticate("ann@a.test", PW)).contains(a);
 		assertThat(slots.availablePermits()).isEqualTo(1);
+	}
+
+	@Test void waitingForAHashingSlotHoldsNoConnection() throws Exception {
+		var a = fx.org("A");
+		var small = new People(jdbc, log, encoder, guards, new TransactionTemplate(txManager), 1, Duration.ofSeconds(3));
+		small.hashingSlots().acquireUninterruptibly();
+		var pool = dataSource.unwrap(com.zaxxer.hikari.HikariDataSource.class).getHikariPoolMXBean();
+		var exec = java.util.concurrent.Executors.newFixedThreadPool(16);
+		try {
+			var results = new java.util.ArrayList<java.util.concurrent.Future<Code>>();
+			for (int i = 0; i < 16; i++) {
+				var n = i;
+				results.add(exec.submit(() -> {
+					try {
+						if (n % 2 == 0) {
+							small.authenticate("nobody" + n + "@a.test", PW);
+						}
+						else {
+							small.create(a, new NewPerson("P" + n, "p" + n + "@a.test", PW, null));
+						}
+						return null;
+					}
+					catch (AppException e) {
+						return e.code();
+					}
+				}));
+			}
+			Thread.sleep(800); // all 16 are now blocked waiting for the single, held permit
+			assertThat(pool.getActiveConnections()).isZero();
+			assertThat(jdbc.sql("select 1").query(Integer.class).single()).isEqualTo(1);
+			for (var f : results) {
+				assertThat(f.get()).isEqualTo(Code.TOO_MANY);
+			}
+		}
+		finally {
+			exec.shutdownNow();
+			small.hashingSlots().release();
+		}
+		assertThat(jdbc.sql("select count(*) from people where email like 'p%@a.test'").query(Long.class).single())
+				.isZero();
+	}
+
+	@Test void duplicateEmailIsConflictAndLeavesOneRowAndOneLog() {
+		var a = fx.org("A");
+		people.create(a, new NewPerson("Cy", "cy@a.test", PW, null));
+		assertThatThrownBy(() -> people.create(a, new NewPerson("Cy2", " CY@a.test ", PW, null)))
+				.extracting("code").isEqualTo(Code.CONFLICT);
+		assertThat(jdbc.sql("select count(*) from people where email = 'cy@a.test'").query(Long.class).single())
+				.isEqualTo(1);
+		assertThat(jdbc.sql("select count(*) from activity where entity = 'person' and action = 'create' and after::text like '%cy@a.test%'")
+				.query(Long.class).single()).isEqualTo(1);
+	}
+
+	@Test void invalidInputIsReportedBeforeAnUnknownManager() {
+		var a = fx.org("A");
+		assertThatThrownBy(() -> people.create(a, new NewPerson("Cy", "cy@a.test", "short", UUID.randomUUID())))
+				.extracting("code").isEqualTo(Code.INVALID);
+		assertThatThrownBy(() -> people.create(a, new NewPerson("Cy", "cy@a.test", PW, UUID.randomUUID())))
+				.extracting("code").isEqualTo(Code.NOT_FOUND);
 	}
 }

@@ -84,6 +84,8 @@ public interface DeactivationGuard { void check(UUID orgId, UUID personId); }   
 ```
 Rules for `create`/`addFirst`, in this order: name blank -> INVALID; email normalised `strip().toLowerCase(Locale.ROOT)`, blank or no `@` -> INVALID; password null or `< 12` chars -> INVALID; `managerId` given and not in org -> NOT_FOUND; email taken in any organisation -> CONFLICT ("A person with this email already exists"); insert active with Argon2 hash; activity.
 `deactivate` order: resolve in org (NOT_FOUND) -> already inactive: return, no log, no guards -> run every `DeactivationGuard` bean -> set `active=false` -> activity.
+Hashing and verifying happen outside database transactions (except first-admin setup), so a wait for a hashing slot never holds a connection.
+
 `authenticate`: normalise email; look up by email (the one query without an org filter, see section 8); if absent run `encoder.matches(raw, DUMMY_HASH)` (DUMMY_HASH encoded once at startup) and return empty; if inactive still run `matches` and return empty; otherwise return `Actor(orgId, id)` iff the hash matches. The password hash never leaves the `people` module. If Task 2 shipped a `Credentials` lookup instead, the controller adds `authenticate` on top of it inside `people` before forking Task 3; `auth` must not receive a hash.
 
 ### 1.5 auth (Task 3)

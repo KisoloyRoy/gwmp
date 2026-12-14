@@ -21,7 +21,9 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.greenwave.work.activity.ActivityLog;
 import com.greenwave.work.shared.Actor;
@@ -45,22 +47,25 @@ public class People {
 	private final JdbcClient jdbc;
 	private final ActivityLog log;
 	private final PasswordEncoder encoder;
+	private final TransactionTemplate tx;
 	private final ObjectProvider<DeactivationGuard> guards;
 
 	@Autowired
-	People(JdbcClient jdbc, ActivityLog log, PasswordEncoder encoder, ObjectProvider<DeactivationGuard> guards) {
-		this(jdbc, log, encoder, guards, Math.max(2, Runtime.getRuntime().availableProcessors()), HASH_WAIT);
+	People(JdbcClient jdbc, ActivityLog log, PasswordEncoder encoder, ObjectProvider<DeactivationGuard> guards,
+			PlatformTransactionManager txManager) {
+		this(jdbc, log, encoder, guards, new TransactionTemplate(txManager), Math.max(2, Runtime.getRuntime().availableProcessors()), HASH_WAIT);
 	}
 
 	/** Test seam: the number of concurrent hashing slots and how long to wait for one. */
 	People(JdbcClient jdbc, ActivityLog log, PasswordEncoder encoder, ObjectProvider<DeactivationGuard> guards,
-			int permits, Duration hashWait) {
+			TransactionTemplate tx, int permits, Duration hashWait) {
 		this.hashing = new Semaphore(permits);
 		this.hashWait = hashWait;
 		this.jdbc = jdbc;
 		this.log = log;
 		this.encoder = encoder;
 		this.guards = guards;
+		this.tx = tx;
 		this.dummyHash = encoder.encode("dummy-password-for-timing");
 	}
 
@@ -68,17 +73,22 @@ public class People {
 	 * Adds a person to the actor's organisation. An unknown manager, or one in another organisation,
 	 * is NOT_FOUND ("Person not found"), checked after the input validation.
 	 */
-	@Transactional
 	public UUID create(Actor actor, NewPerson p) {
 		return insert(actor.orgId(), actor.personId(), p);
 	}
 
-	/** First admin of a new organisation; there is no signed-in person yet. Used only by setup. */
-	@Transactional
+	/**
+	 * First admin of a new organisation; there is no signed-in person yet. Used only by setup, whose
+	 * own transaction this joins; hashing inside that one-time transaction is acceptable.
+	 */
 	public UUID addFirst(UUID orgId, NewPerson p) {
 		return insert(orgId, null, p);
 	}
 
+	/**
+	 * Validates, hashes outside any transaction (so no connection is held while waiting for a hashing
+	 * slot), then does the database work in one transaction.
+	 */
 	private UUID insert(UUID orgId, UUID actorId, NewPerson p) {
 		if (p == null || p.name() == null || p.name().isBlank()) {
 			throw new AppException(Code.INVALID, "Name is required");
@@ -90,6 +100,11 @@ public class People {
 		if (p.password() == null || p.password().length() < MIN_PASSWORD) {
 			throw new AppException(Code.INVALID, "Password must be at least " + MIN_PASSWORD + " characters");
 		}
+		var passwordHash = hash(p.password());
+		return tx.execute(status -> store(orgId, actorId, p, email, passwordHash));
+	}
+
+	private UUID store(UUID orgId, UUID actorId, NewPerson p, String email, String passwordHash) {
 		if (p.managerId() != null && !exists(orgId, p.managerId())) {
 			throw new AppException(Code.NOT_FOUND, "Person not found");
 		}
@@ -103,7 +118,7 @@ public class People {
 					values (?, ?, ?, ?, ?) returning id
 					""")
 					.param(orgId).param(p.name().trim()).param(email)
-					.param(hash(p.password())).param(p.managerId())
+					.param(passwordHash).param(p.managerId())
 					.query(UUID.class).single();
 		}
 		catch (DuplicateKeyException e) {
@@ -150,9 +165,9 @@ public class People {
 
 	/**
 	 * Verifies an email and password. Does the same hashing work whether or not the person exists
-	 * or is active, so timing does not reveal which emails are registered.
+	 * or is active, so timing does not reveal which emails are registered. Not transactional: the
+	 * lookup borrows and returns its connection before any hashing wait.
 	 */
-	@Transactional(readOnly = true)
 	public Optional<Actor> authenticate(String email, String rawPassword) {
 		var raw = rawPassword == null ? "" : rawPassword;
 		var found = isPlainEmail(email) ? findCredentials(email) : Optional.<Credentials>empty();
