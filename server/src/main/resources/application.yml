@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: work
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/work?logServerErrorDetail=false}
+    username: ${DB_USER:work}
+    password: ${DB_PASSWORD:work}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+  session:
+    store-type: jdbc
+    timeout: 12h
+    jdbc:
+      initialize-schema: never
+server:
+  servlet:
+    session:
+      timeout: 12h
+app:
+  cookie:
+    secure: ${COOKIE_SECURE:true}

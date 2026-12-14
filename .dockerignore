@@ -1,0 +1,9 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+docs
+**/node_modules
+**/target
+**/dist
