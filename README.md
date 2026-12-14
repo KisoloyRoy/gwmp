@@ -48,7 +48,7 @@ They are read at every start, but create anything only while the database has no
 
 ## First sign-in
 
-Open the app address and sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`. The first admin has every permission in the organisation and can add people, teams and grants on the Access page.
+Open the app address and sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`. The first admin has every permission in the organisation and can add people, teams and grants on the Access page. After sign-in you land on a Home page that lists people and teams; use the Access entry in the navigation for grants.
 
 On the server itself, `http://localhost:8080` works (see the next section for other computers).
 

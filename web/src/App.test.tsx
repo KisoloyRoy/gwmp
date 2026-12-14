@@ -20,3 +20,16 @@ test('fetches the CSRF cookie before the first write (sign-in)', async () => {
   expect(csrfAt).toBeGreaterThanOrEqual(0);
   expect(csrfAt).toBeLessThan(order.indexOf('POST /api/session'));
 });
+
+test('signed-in default is the landing page, without a second sign-in', async () => {
+  mockApi({
+    'GET /api/me': { personId: 'p1', orgId: 'o1', name: 'Ann', email: 'ann@a.test', managerId: null },
+    'GET /api/csrf': null,
+  });
+  render(<App />);
+  expect(await screen.findByRole('heading', { name: 'Work Management' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'People' })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Access' }));
+  expect(screen.getByText(/Signed in as Ann/)).toBeInTheDocument();
+  expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+});
