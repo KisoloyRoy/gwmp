@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
-import { AccessPage } from './AccessPage';
 import { ApiError, csrf, getMe, signOut, type Me } from './api';
+import { Landing } from './Landing';
 import { SignIn } from './SignIn';
-import { styles } from './styles';
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -34,25 +33,5 @@ export function App() {
     }
   }
 
-  return (
-    <main style={styles.page}>
-      <div style={{ width: 'min(900px, 100%)', margin: 24 }}>
-        <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <h1 style={styles.heading}>Access</h1>
-          <span>
-            Signed in as {me.name}{' '}
-            <button type="button" onClick={leave} style={styles.secondaryButton}>
-              Sign out
-            </button>
-          </span>
-        </header>
-        {message && (
-          <p role="alert" style={styles.alert}>
-            {message}
-          </p>
-        )}
-        <AccessPage itemId={null} />
-      </div>
-    </main>
-  );
+  return <Landing me={me} onSignOut={leave} message={message} />;
 }
