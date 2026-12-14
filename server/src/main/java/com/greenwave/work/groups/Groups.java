@@ -22,6 +22,7 @@ import com.greenwave.work.people.People;
 import com.greenwave.work.shared.Actor;
 import com.greenwave.work.shared.AppException;
 import com.greenwave.work.shared.Code;
+import com.greenwave.work.shared.Csv;
 
 @Service
 public class Groups {
@@ -50,8 +51,8 @@ public class Groups {
 		if (kind == Kind.TEAM && leadId == null) {
 			throw new AppException(Code.INVALID, "A team needs a lead");
 		}
-		if (leadId != null) {
-			people.get(actor, leadId);
+		if (leadId != null && !people.get(actor, leadId).active()) {
+			throw new AppException(Code.INVALID, "This person is not active");
 		}
 		if (jdbc.sql("select count(*) from groups where org_id = ? and name = ?")
 				.param(actor.orgId()).param(trimmed).query(Long.class).single() > 0) {
@@ -136,7 +137,7 @@ public class Groups {
 				select person_id from group_members
 				where org_id = ? and group_id = any(cast(string_to_array(?, ',') as uuid[]))
 				""")
-				.param(orgId).param(csv(groupIds)).query(UUID.class).list());
+				.param(orgId).param(Csv.ids(groupIds)).query(UUID.class).list());
 	}
 
 	@Transactional(readOnly = true)
@@ -148,7 +149,7 @@ public class Groups {
 				select id, name from groups
 				where org_id = ? and id = any(cast(string_to_array(?, ',') as uuid[]))
 				""")
-				.param(orgId).param(csv(groupIds))
+				.param(orgId).param(Csv.ids(groupIds))
 				.query((rs, n) -> Map.entry(rs.getObject("id", UUID.class), rs.getString("name"))).list()
 				.stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (a, b) -> a, HashMap::new));
 	}
@@ -175,10 +176,6 @@ public class Groups {
 				.param(groupId).param(orgId).query(Long.class).single() == 0) {
 			throw new AppException(Code.NOT_FOUND, "Group not found");
 		}
-	}
-
-	private static String csv(Collection<UUID> ids) {
-		return ids.stream().filter(Objects::nonNull).map(UUID::toString).collect(Collectors.joining(","));
 	}
 
 	/** Activity payload for a new group. */

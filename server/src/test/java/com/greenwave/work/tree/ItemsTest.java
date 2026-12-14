@@ -19,6 +19,7 @@ class ItemsTest extends IntegrationTest {
 
 	@Autowired Fixtures fx;
 	@Autowired Items items;
+	@Autowired com.greenwave.work.people.People people;
 	@Autowired JdbcClient jdbc;
 
 	@Test void ancestorsRunToTheRootWithinOneOrganisation() {
@@ -75,5 +76,13 @@ class ItemsTest extends IntegrationTest {
 		var n = jdbc.sql("select count(*) from activity where entity = 'item' and action = 'create' and entity_id = ? and actor_id = ?")
 				.param(id).param(a.personId()).query(Long.class).single();
 		assertThat(n).isEqualTo(1);
+	}
+
+	@Test void anInactiveOwnerIsInvalid() {
+		var a = fx.org("A");
+		var cy = fx.person(a, "Cy", "cy@a.test");
+		people.deactivate(a, cy.personId());
+		assertThatThrownBy(() -> items.create(a, "X", null, cy.personId())).extracting("code").isEqualTo(Code.INVALID);
+		assertThatThrownBy(() -> items.create(a, "X", null, UUID.randomUUID())).extracting("code").isEqualTo(Code.NOT_FOUND);
 	}
 }

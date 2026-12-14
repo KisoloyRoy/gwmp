@@ -23,15 +23,13 @@ import com.greenwave.work.auth.CurrentActor;
 import com.greenwave.work.people.People;
 import com.greenwave.work.shared.AppException;
 import com.greenwave.work.shared.Code;
+import com.greenwave.work.shared.Limits;
 import com.greenwave.work.tree.ItemView;
 import com.greenwave.work.tree.Items;
 
 @RestController
 @RequestMapping("/api/items")
 class ItemController {
-
-	/** Same cap as Access.ancestorsAndSelf, a backstop against a parent cycle. */
-	private static final int MAX_DEPTH = 64;
 
 	private final CurrentActor current;
 	private final Access access;
@@ -59,7 +57,7 @@ class ItemController {
 		var ancestors = new ArrayList<AncestorView>();
 		for (var item : viewable) {
 			var parent = item.parentId() == null ? null : byId.get(item.parentId());
-			for (int depth = 0; parent != null && depth < MAX_DEPTH; depth++) {
+			for (int depth = 0; parent != null && depth < Limits.MAX_TREE_DEPTH; depth++) {
 				if (!viewableIds.contains(parent.id()) && seen.add(parent.id())) {
 					ancestors.add(new AncestorView(parent.id(), parent.parentId(), parent.title()));
 				}
