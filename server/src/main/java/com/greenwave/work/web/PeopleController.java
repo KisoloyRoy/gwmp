@@ -48,7 +48,7 @@ class PeopleController {
 		var actor = current.require();
 		access.require(actor, Permission.ORG_MANAGE, null);
 		// People validates the input first, then resolves the manager (404 if unknown or foreign), then the email
-		var id = people.createUnderManager(actor, new NewPerson(body.name(), body.email(), body.password(), body.managerId()));
+		var id = people.create(actor, new NewPerson(body.name(), body.email(), body.password(), body.managerId()));
 		return Created.at("/api/people", id);
 	}
 

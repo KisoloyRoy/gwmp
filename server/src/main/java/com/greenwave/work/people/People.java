@@ -1,17 +1,22 @@
 package com.greenwave.work.people;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -22,6 +27,7 @@ import com.greenwave.work.activity.ActivityLog;
 import com.greenwave.work.shared.Actor;
 import com.greenwave.work.shared.AppException;
 import com.greenwave.work.shared.Code;
+import com.greenwave.work.shared.Csv;
 
 @Service
 public class People {
@@ -30,13 +36,27 @@ public class People {
 
 	private static final String COLUMNS = "id, name, email, manager_id, active";
 
+	/** Longest wait for a hashing slot before a sign-in or a new password is refused with 429. */
+	static final Duration HASH_WAIT = Duration.ofSeconds(2);
+
 	private final String dummyHash;
+	private final Semaphore hashing;
+	private final Duration hashWait;
 	private final JdbcClient jdbc;
 	private final ActivityLog log;
 	private final PasswordEncoder encoder;
 	private final ObjectProvider<DeactivationGuard> guards;
 
+	@Autowired
 	People(JdbcClient jdbc, ActivityLog log, PasswordEncoder encoder, ObjectProvider<DeactivationGuard> guards) {
+		this(jdbc, log, encoder, guards, Math.max(2, Runtime.getRuntime().availableProcessors()), HASH_WAIT);
+	}
+
+	/** Test seam: the number of concurrent hashing slots and how long to wait for one. */
+	People(JdbcClient jdbc, ActivityLog log, PasswordEncoder encoder, ObjectProvider<DeactivationGuard> guards,
+			int permits, Duration hashWait) {
+		this.hashing = new Semaphore(permits);
+		this.hashWait = hashWait;
 		this.jdbc = jdbc;
 		this.log = log;
 		this.encoder = encoder;
@@ -44,40 +64,34 @@ public class People {
 		this.dummyHash = encoder.encode("dummy-password-for-timing");
 	}
 
-	@Transactional
-	public UUID create(Actor actor, NewPerson p) {
-		return insert(actor.orgId(), actor.personId(), p, Code.INVALID);
-	}
-
 	/**
-	 * As {@link #create(Actor, NewPerson)}, but an unknown manager, or one in another organisation, is
-	 * NOT_FOUND ("Person not found"), still checked after the input validation. Used by the REST route.
+	 * Adds a person to the actor's organisation. An unknown manager, or one in another organisation,
+	 * is NOT_FOUND ("Person not found"), checked after the input validation.
 	 */
 	@Transactional
-	public UUID createUnderManager(Actor actor, NewPerson p) {
-		return insert(actor.orgId(), actor.personId(), p, Code.NOT_FOUND);
+	public UUID create(Actor actor, NewPerson p) {
+		return insert(actor.orgId(), actor.personId(), p);
 	}
 
 	/** First admin of a new organisation; there is no signed-in person yet. Used only by setup. */
 	@Transactional
 	public UUID addFirst(UUID orgId, NewPerson p) {
-		return insert(orgId, null, p, Code.INVALID);
+		return insert(orgId, null, p);
 	}
 
-	private UUID insert(UUID orgId, UUID actorId, NewPerson p, Code missingManager) {
+	private UUID insert(UUID orgId, UUID actorId, NewPerson p) {
 		if (p == null || p.name() == null || p.name().isBlank()) {
 			throw new AppException(Code.INVALID, "Name is required");
 		}
-		var email = normalise(p.email());
-		if (email.isEmpty() || !email.contains("@")) {
+		var email = normaliseEmail(p.email());
+		if (email.isEmpty() || !email.contains("@") || !isPlainEmail(p.email())) {
 			throw new AppException(Code.INVALID, "A valid email is required");
 		}
 		if (p.password() == null || p.password().length() < MIN_PASSWORD) {
 			throw new AppException(Code.INVALID, "Password must be at least " + MIN_PASSWORD + " characters");
 		}
 		if (p.managerId() != null && !exists(orgId, p.managerId())) {
-			throw missingManager == Code.NOT_FOUND ? new AppException(Code.NOT_FOUND, "Person not found")
-					: new AppException(Code.INVALID, "Manager not found");
+			throw new AppException(Code.NOT_FOUND, "Person not found");
 		}
 		if (jdbc.sql("select count(*) from people where email = ?").param(email).query(Long.class).single() > 0) {
 			throw new AppException(Code.CONFLICT, "That email is already in use");
@@ -89,11 +103,15 @@ public class People {
 					values (?, ?, ?, ?, ?) returning id
 					""")
 					.param(orgId).param(p.name().trim()).param(email)
-					.param(encoder.encode(p.password())).param(p.managerId())
+					.param(hash(p.password())).param(p.managerId())
 					.query(UUID.class).single();
 		}
 		catch (DuplicateKeyException e) {
 			throw new AppException(Code.CONFLICT, "That email is already in use");
+		}
+		catch (DataIntegrityViolationException e) {
+			// never echo the database message: it can hold row data
+			throw new AppException(Code.INVALID, "That person could not be saved");
 		}
 		log.record(orgId, actorId, "person", id, "create", null, view(orgId, id));
 		return id;
@@ -137,13 +155,13 @@ public class People {
 	@Transactional(readOnly = true)
 	public Optional<Actor> authenticate(String email, String rawPassword) {
 		var raw = rawPassword == null ? "" : rawPassword;
-		var found = findCredentials(email);
+		var found = isPlainEmail(email) ? findCredentials(email) : Optional.<Credentials>empty();
 		if (found.isEmpty()) {
-			encoder.matches(raw, dummyHash);
+			verify(raw, dummyHash);
 			return Optional.empty();
 		}
 		var c = found.get();
-		var matches = encoder.matches(raw, c.passwordHash());
+		var matches = verify(raw, c.passwordHash());
 		if (!c.active() || !matches) {
 			return Optional.empty();
 		}
@@ -154,7 +172,7 @@ public class People {
 	@Transactional(readOnly = true)
 	Optional<Credentials> findCredentials(String email) {
 		return jdbc.sql("select id, org_id, password_hash, active from people where email = ?")
-				.param(normalise(email))
+				.param(normaliseEmail(email))
 				.query((rs, n) -> new Credentials(rs.getObject("id", UUID.class), rs.getObject("org_id", UUID.class),
 						rs.getString("password_hash"), rs.getBoolean("active")))
 				.optional();
@@ -179,7 +197,7 @@ public class People {
 				select id, name from people
 				where org_id = ? and id = any(cast(string_to_array(?, ',') as uuid[]))
 				""")
-				.param(orgId).param(csv(ids))
+				.param(orgId).param(Csv.ids(ids))
 				.query((rs, n) -> Map.entry(rs.getObject("id", UUID.class), rs.getString("name"))).list()
 				.stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue,
 						(a, b) -> a, HashMap::new));
@@ -198,12 +216,7 @@ public class People {
 				select id from people
 				where org_id = ? and active and id = any(cast(string_to_array(?, ',') as uuid[]))
 				""")
-				.param(orgId).param(csv(ids)).query(UUID.class).list());
-	}
-
-	private static String csv(Collection<UUID> ids) {
-		return ids.stream().filter(Objects::nonNull).map(UUID::toString)
-				.collect(Collectors.joining(","));
+				.param(orgId).param(Csv.ids(ids)).query(UUID.class).list());
 	}
 
 	private PersonView view(UUID orgId, UUID id) {
@@ -222,7 +235,63 @@ public class People {
 		return find(orgId, id).isPresent();
 	}
 
-	private static String normalise(String email) {
+	/**
+	 * The one email normaliser: trimmed and lower-cased (ROOT locale). Used for the sign-in throttle
+	 * key, for storage and for lookup, so all three always agree. Null gives "".
+	 */
+	public static String normaliseEmail(String email) {
 		return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
+	}
+
+	/**
+	 * True when the email holds only printable ASCII. Control characters (some of which trim()
+	 * removes) and non-ASCII letters (whose lower-casing Java and PostgreSQL may disagree on) are
+	 * refused at person creation and never match at sign-in.
+	 */
+	public static boolean isPlainEmail(String email) {
+		if (email == null) {
+			return false;
+		}
+		for (int i = 0; i < email.length(); i++) {
+			var c = email.charAt(i);
+			if (Character.isISOControl(c) || c > 0x7E) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Test seam. */
+	Semaphore hashingSlots() {
+		return hashing;
+	}
+
+	private String hash(String raw) {
+		return withSlot(() -> encoder.encode(raw));
+	}
+
+	private boolean verify(String raw, String hash) {
+		return withSlot(() -> encoder.matches(raw, hash));
+	}
+
+	/** Runs one Argon2 operation inside a bounded number of concurrent ones; 429 if none frees up. */
+	private <T> T withSlot(Supplier<T> work) {
+		boolean got;
+		try {
+			got = hashing.tryAcquire(hashWait.toMillis(), TimeUnit.MILLISECONDS);
+		}
+		catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new AppException(Code.TOO_MANY, "Too many sign-in attempts; try again shortly");
+		}
+		if (!got) {
+			throw new AppException(Code.TOO_MANY, "Too many sign-in attempts; try again shortly");
+		}
+		try {
+			return work.get();
+		}
+		finally {
+			hashing.release();
+		}
 	}
 }

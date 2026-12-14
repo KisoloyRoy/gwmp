@@ -1,6 +1,5 @@
 package com.greenwave.work.people;
 
-import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -28,9 +27,15 @@ public class Organisations {
 			throw new AppException(Code.INVALID, "Organisation name is required");
 		}
 		var trimmed = name.trim();
-		var id = jdbc.sql("insert into organisations(name) values (?) returning id")
-				.param(trimmed).query(UUID.class).single();
-		log.record(id, null, "organisation", id, "create", null, Map.of("id", id, "name", trimmed));
-		return id;
+		var created = jdbc.sql("insert into organisations(name) values (?) returning id, time_zone")
+				.param(trimmed)
+				.query((rs, n) -> new Snapshot(rs.getObject("id", UUID.class), trimmed, rs.getString("time_zone")))
+				.single();
+		log.record(created.id(), null, "organisation", created.id(), "create", null, created);
+		return created.id();
+	}
+
+	/** Activity payload for a new organisation. */
+	record Snapshot(UUID id, String name, String timeZone) {
 	}
 }

@@ -26,6 +26,10 @@ class CookieSecureOffTest extends WebTest {
 				.getHeaders("Set-Cookie").stream().filter(h -> h.startsWith("XSRF-TOKEN=")).reduce((a, b) -> b)
 				.orElseThrow();
 		assertThat(xsrf).doesNotContain("Secure").contains("SameSite=Lax");
+		var all = new java.util.ArrayList<String>(mvc.perform(get("/api/csrf")).andReturn().getResponse().getHeaders("Set-Cookie"));
+		all.addAll(login(mvc, "ann@a.test", PW).andReturn().getResponse().getHeaders("Set-Cookie"));
+		assertThat(all.stream().filter(h -> h.startsWith("XSRF-TOKEN=")).toList()).isNotEmpty()
+				.allSatisfy(h -> assertThat(h).doesNotContain("Secure"));
 
 		var session = login(mvc, "ann@a.test", PW).andExpect(status().isOk()).andReturn().getResponse()
 				.getHeader("Set-Cookie");

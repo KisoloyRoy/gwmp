@@ -221,4 +221,48 @@ class AuthTest extends WebTest {
 		}
 		assertThat(throttle.size()).isEqualTo(LoginAttempts.MAX_KEYS);
 	}
+
+	@Test void lockoutHoldsForControlCharAndPaddedVariantsOfTheSameEmail() throws Exception {
+		fx.org("A");
+		for (int i = 0; i < 5; i++) {
+			login(mvc, "ann@a.test", "wrong-password-123");
+		}
+		login(mvc, "\u0001ann@a.test", PW).andExpect(status().isTooManyRequests());
+		login(mvc, "  ANN@A.test ", PW).andExpect(status().isTooManyRequests());
+	}
+
+	@Test void controlCharEmailGetsTheGeneric401ChargedToTheNormalisedKey() throws Exception {
+		fx.org("A");
+		var wrong = login(mvc, "ann@a.test", "wrong-password-123").andReturn().getResponse().getContentAsString();
+		var control = login(mvc, "\u0001ann@a.test", PW).andExpect(status().isUnauthorized()).andReturn()
+				.getResponse().getContentAsString();
+		assertThat(control).isEqualTo(wrong);
+		for (int i = 0; i < 3; i++) {
+			login(mvc, "\u0001ann@a.test", PW);
+		}
+		login(mvc, "ann@a.test", PW).andExpect(status().isTooManyRequests());
+	}
+
+	@Test void mixedCaseSpacePaddedEmailSignsInOverHttp() throws Exception {
+		fx.org("A");
+		login(mvc, "  AnN@A.TEST ", PW).andExpect(status().isOk())
+				.andExpect(jsonPath("$.email").value("ann@a.test"));
+	}
+
+	@Test void overLongPasswordIsRefusedBeforeHashing() throws Exception {
+		fx.org("A");
+		var before = attempts.size();
+		login(mvc, "ann@a.test", "p".repeat(SessionController.MAX_PASSWORD + 1)).andExpect(status().isBadRequest());
+		assertThat(attempts.size()).isEqualTo(before);
+		login(mvc, "ann@a.test", "p".repeat(SessionController.MAX_PASSWORD)).andExpect(status().isUnauthorized());
+	}
+
+	@Test void everyXsrfSetCookieOnCsrfAndSignInCarriesSecure() throws Exception {
+		fx.org("A");
+		var headers = new ArrayList<String>(mvc.perform(get("/api/csrf")).andReturn().getResponse()
+				.getHeaders("Set-Cookie"));
+		headers.addAll(login(mvc, "ann@a.test", PW).andReturn().getResponse().getHeaders("Set-Cookie"));
+		var xsrf = headers.stream().filter(h -> h.startsWith("XSRF-TOKEN=")).toList();
+		assertThat(xsrf).isNotEmpty().allSatisfy(h -> assertThat(h).contains("Secure"));
+	}
 }
