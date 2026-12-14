@@ -8,13 +8,14 @@ Sources: `docs/superpowers/plans/2026-12-13-plan-1-access.md`, `docs/superpowers
 
 | Method | Path | Permission | Purpose |
 | --- | --- | --- | --- |
+| GET | `/api/csrf` | none (public) | Issue the `XSRF-TOKEN` cookie before the first write |
 | POST | `/api/session` | none (public, CSRF token needed) | Sign in with email and password |
-| DELETE | `/api/session` | signed in | Sign out |
+| DELETE | `/api/session` | none (public, CSRF token needed) | Sign out (also with no session) |
 | GET | `/api/me` | signed in | Who am I (proposed shape) |
-| GET | `/api/people` | `ORG_MANAGE` (proposed) | List people in the organisation |
+| GET | `/api/people` | any signed-in member of the organisation | List people in the organisation |
 | POST | `/api/people` | `ORG_MANAGE` | Create a person |
 | POST | `/api/people/{id}/deactivate` | `ORG_MANAGE` | Deactivate a person and end their access |
-| GET | `/api/groups` | `ORG_MANAGE` (proposed) | List teams and custom groups |
+| GET | `/api/groups` | any signed-in member of the organisation | List teams and custom groups |
 | POST | `/api/groups` | `ORG_MANAGE` | Create a team or custom group |
 | POST | `/api/groups/{id}/members` | `ORG_MANAGE` | Add a person to a group (idempotent) |
 | DELETE | `/api/groups/{id}/members/{personId}` | `ORG_MANAGE` | Remove a person from a group (no-op if not a member) |
@@ -23,7 +24,7 @@ Sources: `docs/superpowers/plans/2026-12-13-plan-1-access.md`, `docs/superpowers
 | GET | `/api/grants` | `ACCESS_MANAGE` on the item (proposed for reads) | List who has access at an item or organisation-wide |
 | POST | `/api/grants` | `ACCESS_MANAGE` on the item, and every permission in the role held there | Give a role to a person or group |
 | DELETE | `/api/grants/{id}` | `ACCESS_MANAGE` on the grant's item | Remove a grant |
-| GET | `/api/roles` | `ACCESS_MANAGE` or `ORG_MANAGE` (proposed) | List roles and their permissions |
+| GET | `/api/roles` | any signed-in member of the organisation | List roles and their permissions |
 | PUT | `/api/roles/{id}` | `ORG_MANAGE` | Replace a role's permission set |
 
 Note: the plan writes `PUT /api/roles` without an id. This document uses `PUT /api/roles/{id}` because `Roles.update(Actor, UUID roleId, Set<Permission>)` needs a role id **(proposed path)**.
@@ -39,9 +40,9 @@ Note: the plan writes `PUT /api/roles` without an id. This document uses `PUT /a
 
 ### 2.2 CSRF flow
 CSRF protection is on, configured for a single-page app (`csrf.spa()`).
-1. The server sets a readable cookie `XSRF-TOKEN`. The client must have it before its first write, including `POST /api/session`. The server must issue it on the first GET (ledger pre-flight finding) (proposed mechanism: any `GET`, for example the app's first `GET /api/me`, returns `401` plus the cookie).
+1. The server sets a readable cookie `XSRF-TOKEN`. The client must have it before its first write, including `POST /api/session`. The client obtains it by calling the public `GET /api/csrf`, which answers `204 No Content` with the cookie (`Secure` unless `COOKIE_SECURE=false`, `SameSite=Lax`, not HttpOnly). Every `Set-Cookie` for `XSRF-TOKEN` carries the same attributes and the same token value. Public routes are exactly `POST /api/session`, `DELETE /api/session` and `GET /api/csrf`.
 2. On every `POST`, `PUT`, `DELETE` the client copies the cookie value into the header `X-XSRF-TOKEN`. `web/src/api.ts` does this.
-3. A write with a missing or wrong token is refused with `403`. This `403` comes from the security layer and is not a permission failure; its body may not be the ProblemDetail used elsewhere (proposed: map it to a ProblemDetail with `title` "Forbidden" so clients can show one error format).
+3. A write with a missing or wrong token is refused with `403` and a ProblemDetail body (`title` `FORBIDDEN`, detail "Missing or invalid security token"). This `403` comes from the security layer and is not a permission failure.
 4. `GET` requests need no token.
 
 ### 2.3 Error format
@@ -125,9 +126,9 @@ Every successful write (create, deactivate, add member, grant, revoke, role upda
 | Field | Type | Rules |
 | --- | --- | --- |
 | `email` | string | Required. Trimmed and lower-cased before lookup |
-| `password` | string | Required, not empty |
+| `password` | string | Required, not empty, at most 1024 characters. The 12-character minimum applies only when a password is set |
 
-No length rule is applied at sign-in (the 12-character minimum applies when a password is set).
+Emails containing control characters or non-ASCII characters never match a person: they get the same `401` as a wrong password, and the attempt is charged to the normalised email.
 
 **Success:** `200 OK`, sets the `SESSION` cookie. Body **(proposed)** is the same as `GET /api/me`.
 
@@ -135,10 +136,10 @@ No length rule is applied at sign-in (the 12-character minimum applies when a pa
 
 | Status | When |
 | --- | --- |
-| 400 | Body missing, not JSON, or `email`/`password` absent |
+| 400 | Body missing, not JSON, `email`/`password` absent, email longer than 254 characters, or password longer than 1024 characters |
 | 401 | Unknown email, wrong password, or the person is deactivated. The body is identical in every case so callers cannot tell which email exists |
 | 403 | CSRF token missing or wrong |
-| 429 | Five failed attempts for this email in the last 15 minutes. While locked, even the correct password is refused with 429 |
+| 429 | Five failed attempts for this email in the last 15 minutes (while locked, even the correct password is refused), or the server is saturated with password hashing ("Too many sign-in attempts; try again shortly") |
 
 **Business logic**
 1. Normalise the email (trim, lower-case). The organisation is found from the email, since emails are globally unique.
@@ -237,7 +238,7 @@ Types from the plan: `record NewPerson(String name, String email, String passwor
 
 **Auth / CSRF:** session cookie. No token (GET).
 
-**Permission:** `ORG_MANAGE`, organisation-wide **(proposed)**. Pickers for non-admins (for example someone with `ACCESS_MANAGE` on a project choosing a person to grant) may need a lighter rule; decide before implementing.
+**Permission:** none beyond being signed in; open to any member of the organisation (picker data).
 
 **Query params:** none in Plan 1. The route returns all people of the organisation, active ones first (then by name); there is no `active` filter. Callers filter on the `active` field.
 
@@ -292,7 +293,7 @@ Types from the plan: `record NewPerson(String name, String email, String passwor
 | 401 | No session or deactivated caller |
 | 403 | Caller lacks `ORG_MANAGE`; or CSRF token missing |
 | 404 | `managerId` is not a person in the caller's organisation (including a valid id from another organisation) |
-| 409 | The email already belongs to a person, in any organisation, after trimming and lower-casing (` ANN@A.test ` clashes with `ann@a.test`) |
+| 409 | The email already belongs to a person, in any organisation, after trimming and lower-casing (` ANN@A.test ` clashes with `ann@a.test`). This tells an organisation admin that the email exists in another organisation; accepted (design 8.1 ruling) |
 
 **Business logic**
 1. Require `ORG_MANAGE`.
@@ -370,7 +371,7 @@ Types from the plan: `enum Kind { TEAM, CUSTOM }`. A team is a group with a lead
 
 **Auth / CSRF:** session cookie. No token (GET).
 
-**Permission:** `ORG_MANAGE` **(proposed)**; same open question as `GET /api/people` for pickers.
+**Permission:** none beyond being signed in; open to any member of the organisation (picker data).
 
 **Success:** `200 OK`, array **(proposed shape)**
 
@@ -741,7 +742,7 @@ Last admin:
 
 **Auth / CSRF:** session cookie. No token (GET).
 
-**Permission:** `ACCESS_MANAGE` or `ORG_MANAGE` **(proposed; the plan does not state a read permission)**. Anyone who may grant needs the list to choose a role.
+**Permission:** none beyond being signed in; open to any member of the organisation (picker data).
 
 **Success:** `200 OK`, array **(proposed shape)**
 
@@ -842,12 +843,12 @@ enum Permission { WORK_VIEW, WORK_CREATE, WORK_EDIT, REPORT_APPROVE, MONEY_VIEW,
 
 JSON uses the enum names as written above (proposed; the plan's UI text uses forms such as `org.manage`, which this document does not adopt).
 
-## 11. Open points for the implementer
+## 11. Decisions on the open points
 
-These are choices the plan leaves open and this document has proposed an answer for:
-1. Read permissions for `GET /api/people`, `/groups`, `/roles`, `/grants` (sections 4.1, 5.1, 7.1, 8.1), including whether pickers need a lighter rule.
-2. Response shapes of `GET /api/me`, `GET /api/items` and the list routes; plain arrays and no paging.
-3. Whether `DELETE /api/grants/{id}` also requires holding every permission in the role.
-4. Whether a role update may remove `ORG_MANAGE` from the last role that has it.
-5. CSRF-failure body format and how the first `XSRF-TOKEN` cookie is issued before sign-in.
-6. Status codes for create (`201` + id) and no-body writes (`204`).
+Decided during implementation:
+1. Email is unique across all organisations (global).
+2. `COOKIE_SECURE` defaults to true; only the text `false` turns Secure off.
+3. Directory reads (`GET /api/people`, `/groups`, `/roles`) are open to any signed-in member of the organisation. `GET /api/grants` keeps its `ACCESS_MANAGE` rule.
+4. Sign-in and sign-out are not written to the activity log.
+5. The first `XSRF-TOKEN` cookie is issued by `GET /api/csrf`; a CSRF failure is a ProblemDetail `403`.
+6. Create answers `201` with `{ "id" }`; writes without a body answer `204`; list routes return plain arrays with no paging.
